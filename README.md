@@ -17,9 +17,9 @@ Menus preview
 
 ![Menus](screenshots/file_menu.png)  .  ![Menus](screenshots/audio_menu.png)  .  ![Menus](screenshots/visual_menu.png)
 
-# What's new since v2.0
+# What's new in v2.1
 
-These changes are in the source code here. The v2.0 release download does not have them yet. They were tested in DOSBox-X only, not on real hardware yet.
+Download: [v2.1 release](https://github.com/rajeevt2001/Dos-Music-Player/releases/tag/v2.1). It was tested in DOSBox-X only, not on real hardware yet.
 
  - **Graphics modes:** the player also runs in VGA and VESA graphics modes, with the mouse (`/G` or `/G:103`). Letters keep their real 8x16 shape, so bigger modes fit more text: 100x37 at 800x600, 128x48 at 1024x768. The lists get longer and the song names wider.
  - **Bigger text modes:** the player fills the whole screen in text modes from 80x28 to 132x60, with longer lists. Set the mode in DOS first, or choose it with `/T:80x50`; DOS gets its own mode back at the end. 80x25 looks the same as before.
@@ -223,7 +223,7 @@ native .wav files, or using the internal Transcoder Cache to pre-convert MP3s be
  - Input: Standard Keyboard [Mouse is required for changing settings, otherwise, use config.txt to edit settings]
 
 # Tested on
-[current source]
+[version 2.1]
 
 DOSBox-X only
 
