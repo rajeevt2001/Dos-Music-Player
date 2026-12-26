@@ -22,6 +22,7 @@ Menus preview
 These changes are in the source code here. The v2.0 release download does not have them yet. They were tested in DOSBox-X only, not on real hardware yet.
 
  - **Graphics modes:** the player also runs in VGA and VESA graphics modes, with the mouse (`/G` or `/G:103`). Letters keep their real 8x16 shape, so bigger modes fit more text: 100x37 at 800x600, 128x48 at 1024x768. The lists get longer and the song names wider.
+ - **Bigger text modes:** the player fills the whole screen in text modes from 80x28 to 132x60, with longer lists. Set the mode in DOS first, or choose it with `/T:80x50`; DOS gets its own mode back at the end. 80x25 looks the same as before.
  - **Smoother visualizers:** the bars follow the sound at the play position instead of jumping a few times a second.
  - **ESP-Companion processing (experimental):** an ESP32 on the parallel port can decode the MP3 for a slow PC. See below.
  - **Several songs at once:** `MUSIC *.MP3 MIX.M3U` plays them one after another.
@@ -34,6 +35,10 @@ File menu in graphics mode 103h (800x600, 256 colours), running under DOSBox-X
 
 ![File menu in a graphics mode](screenshots/graphics_mode_file_menu.png)
 
+Playlist in 80x50 text mode, running under DOSBox-X
+
+![Playlist in 80x50 text mode](screenshots/text_mode_80x50_playlist.png)
+
 # Command Line
 
 | Command | What it does |
@@ -42,6 +47,8 @@ File menu in graphics mode 103h (800x600, 256 colours), running under DOSBox-X
 | `MUSIC *.MP3 MIX.M3U` | Play several, one after another |
 | `/G` | Run in the best standard graphics mode |
 | `/G:103` | Run in that graphics mode (hex number) |
+| `/T:80x50` | Run in that text mode: 80x28, 80x30, 80x43, 80x50, 80x60, 132x25, 132x28, 132x30, 132x43, 132x50 or 132x60, if the video card has it (132x28 and 132x30 are not tested yet). `/T` alone is 80x50 |
+| `/T:10A` | Run in that text mode (hex number) |
 | `/486` | Convert MP3 to WAV first, for slow PCs |
 | `/ESP` | Let the ESP32 companion decode the MP3 |
 | `/SPEAKER` | Play through the PC speaker |

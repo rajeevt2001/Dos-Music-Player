@@ -57,6 +57,7 @@ unsigned long physical_addr = 0;
 #define HIDE_MOUSE 0x02
 #define GET_MOUSE_STATUS 0x03
 #define CURSOR_CHAR 0x0D
+#define POINTER_COLOR(under) (((under) & 0xF0) | (((under) >> 4) == 15 ? 0 : 15))
 int mouse_x = 0, mouse_y = 0, mouse_left = 0, mouse_right = 0;
 int has_mouse = 0; 
 int use_mouse = 1; 
@@ -324,19 +325,23 @@ void refill_stream() {
 void toggle_companion();
 
 // --- SCREEN LAYOUT & GRAPHICS MODES (GFXTEXT.H, shared with NOTE16/NOTE32, included at the end) ---
-// In text modes the player is 80x25 cells. On bigger text screens it sits in the middle.
+// The player fills the whole screen. Every page is laid out for 80x25 letters and gets the extra
+// columns and rows of bigger text and graphics modes for its lists, texts and bars.
 int SCREEN_COLS = 80, SCREEN_ROWS = 25;
 int font_height = 16;
 int video_mode = 3;
-// Graphics modes: letters keep the size of their font, so more than 80x25 of them fit. Every page is
-// laid out for 80x25 and gets these extra columns and rows for its lists, texts and bars.
-// Both are 0 in text modes.
 int XC = 0, XR = 0;
 int lay_x = 0, lay_y = 0;  // where the mouse is in the 80x25 layout
 #define GFX_MAX_COLS 256
-int origin_col = 0, origin_row = 0;
 extern int gfx_kind;       // 0 = text mode
 extern int gfx_w;
+int text_wanted = 0;       // From the /T switch: 0 = keep the mode, 1 = text_cols x text_rows, else mode number
+int text_cols = 80, text_rows = 50;
+int own_pointer = 0;       // Bigger text modes: the player draws the mouse pointer, many drivers cannot
+int ptr_cell = -1;         // where it is in video memory, -1 = not shown
+unsigned char ptr_ch = 0, ptr_col = 0; // the letter and colour under it
+int text_parse_args(int argc, char* argv[]);
+void text_setup();
 int gfx_wanted = 0;        // From the /G switch: 0 = keep the mode, -1 = best standard mode, else mode number
 int gfx_no_high_chars = 0; // The font has no line-drawing characters (plain CGA)
 int gfx_parse_args(int argc, char* argv[]);
@@ -1135,7 +1140,12 @@ void set_char(int r, int c, char ch, unsigned char color) {
     // it is not needed, and two-colour modes would take it for a selection and draw it black.
     if (gfx_kind && (unsigned char)ch == 0xDB) color = (get_bg_color() & 0xF0) | (color & 0x0F);
 
-    int offset = ((r + origin_row) * SCREEN_COLS + c + origin_col) * 2;
+    int offset = (r * SCREEN_COLS + c) * 2;
+    if (offset == ptr_cell) { // The pointer stays on top: only change what is under it
+        ptr_ch = ch; ptr_col = color;
+        _farpokeb(_dos_ds, video_address + offset + 1, POINTER_COLOR(color));
+        return;
+    }
     unsigned char curr_ch = _farpeekb(_dos_ds, video_address + offset);
     unsigned char curr_col = _farpeekb(_dos_ds, video_address + offset + 1);
     
@@ -1470,38 +1480,57 @@ unsigned char mouse_arrow[16] = { 0x00, 0x00, 0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC
 unsigned char mouse_arrow88[8] = { 0x00, 0x80, 0xE0, 0xF8, 0xFE, 0xFF, 0xEC, 0x86 };
 void load_cursor_glyph() { 
     if (gfx_kind) return; // Graphics modes draw the pointer themselves
-    int h = (font_height <= 8) ? 8 : 16;
-    __dpmi_regs regs; dosmemput(h == 8 ? mouse_arrow88 : mouse_arrow, h, __tb); 
+    int h = (font_height <= 8) ? 8 : ((font_height < 16) ? font_height : 16);
+    unsigned char arrow[16];
+    for (int i = 0; i < h; i++) arrow[i] = (h == 8) ? mouse_arrow88[i] : mouse_arrow[i * 15 / (h - 1)];
+    __dpmi_regs regs; memset(&regs, 0, sizeof(regs)); dosmemput(arrow, h, __tb); 
     regs.x.ax = 0x1100; regs.x.bx = h << 8; regs.x.cx = 0x0001; regs.x.dx = CURSOR_CHAR; 
     regs.x.es = __tb / 16; regs.x.bp = __tb & 15; __dpmi_int(0x10, &regs); 
 }
 int pointer_visible = 0;
-void show_mouse() { if (!has_mouse) return; pointer_visible = 1; if (gfx_kind) return; union REGS regs; regs.x.ax = SHOW_MOUSE; int86(MOUSE_INT, &regs, &regs); }
-void hide_mouse() { if (!has_mouse) return; pointer_visible = 0; if (gfx_kind) return; union REGS regs; regs.x.ax = HIDE_MOUSE; int86(MOUSE_INT, &regs, &regs); }
+void pointer_off() {
+    if (ptr_cell < 0) return;
+    _farpokeb(_dos_ds, video_address + ptr_cell, ptr_ch); _farpokeb(_dos_ds, video_address + ptr_cell + 1, ptr_col);
+    ptr_cell = -1;
+}
+// Shows the player's own pointer, or moves it to where the mouse is now
+void pointer_on() {
+    if (mouse_x < 0 || mouse_x >= SCREEN_COLS || mouse_y < 0 || mouse_y >= SCREEN_ROWS) { pointer_off(); return; }
+    int cell = (mouse_y * SCREEN_COLS + mouse_x) * 2;
+    if (cell == ptr_cell) return;
+    pointer_off();
+    ptr_ch = _farpeekb(_dos_ds, video_address + cell); ptr_col = _farpeekb(_dos_ds, video_address + cell + 1);
+    _farpokeb(_dos_ds, video_address + cell, CURSOR_CHAR); _farpokeb(_dos_ds, video_address + cell + 1, POINTER_COLOR(ptr_col));
+    ptr_cell = cell;
+}
+void show_mouse() { if (!has_mouse) return; pointer_visible = 1; if (gfx_kind) return; if (own_pointer) { pointer_on(); return; } union REGS regs; regs.x.ax = SHOW_MOUSE; int86(MOUSE_INT, &regs, &regs); }
+void hide_mouse() { if (!has_mouse) return; pointer_visible = 0; if (gfx_kind) return; if (own_pointer) { pointer_off(); return; } union REGS regs; regs.x.ax = HIDE_MOUSE; int86(MOUSE_INT, &regs, &regs); }
 
 // Puts everything drawn so far on the screen. Only graphics modes need it.
 void refresh_screen() {
     if (!gfx_kind) return;
-    int r = mouse_y + origin_row, c = mouse_x + origin_col;
+    int r = mouse_y, c = mouse_x;
     int show = has_mouse && pointer_visible && r >= 0 && r < SCREEN_ROWS && c >= 0 && c < SCREEN_COLS;
     unsigned long cell = video_address + (r * SCREEN_COLS + c) * 2;
     unsigned char ch = 0, col = 0;
     if (show) { // The pointer borrows the cell under it for this one refresh
         ch = _farpeekb(_dos_ds, cell); col = _farpeekb(_dos_ds, cell + 1);
         _farpokeb(_dos_ds, cell, CURSOR_CHAR); 
-        _farpokeb(_dos_ds, cell + 1, (col & 0xF0) | ((col >> 4) == 15 ? 0 : 15));
+        _farpokeb(_dos_ds, cell + 1, POINTER_COLOR(col));
     }
     gfx_flush();
     if (show) { _farpokeb(_dos_ds, cell, ch); _farpokeb(_dos_ds, cell + 1, col); }
 }
 
 void clear_whole_screen() {
+    ptr_cell = -1;
     for (int i = 0; i < SCREEN_COLS * SCREEN_ROWS; i++) _farpokew(_dos_ds, video_address + i * 2, 0x0720);
 }
 
 // Called when the startup messages are done, right before the player appears
 void setup_screen() {
     if (video_address == 0xB0000) return; // MDA / Hercules: always 80x25 text
+    if (text_wanted && !gfx_wanted) text_setup();
     
     union REGS regs; regs.x.ax = 0x0F00; int86(0x10, &regs, &regs);
     SCREEN_COLS = regs.h.ah; video_mode = regs.h.al & 0x7F;
@@ -1515,9 +1544,10 @@ void setup_screen() {
     if (gfx_kind) atexit(gfx_shutdown);
     
     if (SCREEN_COLS < 80) { SCREEN_COLS = 80; } // 40-column text: same as before
-    if (gfx_kind && SCREEN_ROWS >= 25) { XC = SCREEN_COLS - 80; XR = SCREEN_ROWS - 25; } // use the whole picture
-    else { origin_col = (SCREEN_COLS - 80) / 2; origin_row = (SCREEN_ROWS - 25) / 2; }
-    if (gfx_kind || origin_col || origin_row) clear_whole_screen();
+    if (SCREEN_ROWS < 25) SCREEN_ROWS = 25;
+    XC = SCREEN_COLS - 80; XR = SCREEN_ROWS - 25; // use the whole screen
+    own_pointer = (!gfx_kind && (XC || XR));
+    if (gfx_kind || own_pointer) clear_whole_screen();
 }
 
 int init_mouse() {
@@ -1568,7 +1598,7 @@ void map_mouse() {
     else lay_x = squeeze(mouse_x, (ui_view == 3 && lay_y == 17) ? 71 : 68, XC);
 }
 // Mouse drivers are 16-bit: they leave the upper half of each register as it was, so clear it first and read only the lower half
-void update_mouse() { if (!has_mouse) return; union REGS regs; memset(&regs, 0, sizeof(regs)); regs.x.ax = GET_MOUSE_STATUS; int86(MOUSE_INT, &regs, &regs); mouse_x = regs.w.cx / 8 - origin_col; mouse_y = regs.w.dx / 8 - origin_row; mouse_left = (regs.w.bx & 1); mouse_right = (regs.w.bx & 2); map_mouse(); }
+void update_mouse() { if (!has_mouse) return; union REGS regs; memset(&regs, 0, sizeof(regs)); regs.x.ax = GET_MOUSE_STATUS; int86(MOUSE_INT, &regs, &regs); mouse_x = regs.w.cx / 8; mouse_y = regs.w.dx / 8; mouse_left = (regs.w.bx & 1); mouse_right = (regs.w.bx & 2); map_mouse(); if (own_pointer && pointer_visible) pointer_on(); }
 
 // --- VISUALIZER ANALYSIS ENGINE ---
 // The bars used to be measured while the DMA buffer was being FILLED. That only happens once per
@@ -3927,6 +3957,7 @@ void seek_to_second(int sec) { if (ui_total_seconds > 0) seek_audio((float)sec /
 
 int main(int argc, char* argv[]) {
     argc = gfx_parse_args(argc, argv);
+    argc = text_parse_args(argc, argv);
     load_config(); 
 
     char* blaster_env = getenv("BLASTER");
@@ -3989,6 +4020,9 @@ int main(int argc, char* argv[]) {
                    "  MUSIC *.MP3 MIX.M3U     play several, one after another\n\n"
                    "  /G        run in the best standard graphics mode\n"
                    "  /G:103    run in that graphics mode (hex number)\n"
+                   "  /T:80x50  run in that text mode: 80x28 80x30 80x43 80x50 80x60\n"
+                   "            132x25 132x28 132x30 132x43 132x50 132x60 (if the card has it)\n"
+                   "            or a mode number, for example /T:10A\n"
                    "  /486      convert MP3 to WAV first, for slow PCs\n"
                    "  /ESP      the ESP32 companion decodes the MP3 (ESPTSR + ESPLPT)\n"
                    "  /SPEAKER  play through the PC speaker\n"
@@ -5138,3 +5172,142 @@ int main(int argc, char* argv[]) {
 }
 
 #include "GFXTEXT.H"
+
+// --- BIGGER TEXT MODES (/T) ---
+// Set the way RESCHANG and FILEMGR do it. The first group is mode 3 with changes.
+#define TEXT_80X28 0x1111
+#define TEXT_80X30 0x1130
+#define TEXT_80X43 0x1143
+#define TEXT_80X50 0x1112
+struct TextMode { int mode, cols, rows; const char* chip; };
+static const TextMode text_modes_known[] = {
+    {3, 80, 25, NULL}, {TEXT_80X28, 80, 28, NULL}, {TEXT_80X30, 80, 30, NULL}, {TEXT_80X43, 80, 43, NULL}, {TEXT_80X50, 80, 50, NULL},
+    {0x108, 80, 60, NULL}, {0x109, 132, 25, NULL}, {0x10A, 132, 43, NULL}, {0x10B, 132, 50, NULL}, {0x10C, 132, 60, NULL},
+    {0x52, 80, 60, "TRIDENT"}, {0x53, 132, 25, "TRIDENT"}, {0x54, 132, 30, "TRIDENT"}, {0x55, 132, 43, "TRIDENT"}, {0x56, 132, 60, "TRIDENT"},
+    {0x24, 132, 28, "TSENG"}, {0x24, 132, 28, "ET4000"}
+};
+static int text_old_mode = -1;
+
+// Takes /T, /T:80x50 and /T:mode out of the command line; returns the new argc
+int text_parse_args(int argc, char* argv[]) {
+    int n = 1;
+    for (int i = 1; i < argc; i++) {
+        char* a = argv[i];
+        if ((a[0] == '/' || a[0] == '-') && toupper(a[1]) == 'T' && (a[2] == '\0' || a[2] == ':')) {
+            int w, h; char x;
+            text_wanted = 1; // /T alone: 80x50
+            if (a[2] == ':') {
+                if (sscanf(a + 3, "%d%c%d", &w, &x, &h) == 3 && toupper(x) == 'X') { text_cols = w; text_rows = h; }
+                else text_wanted = (int)strtol(a + 3, NULL, 16);
+            }
+        }
+        else argv[n++] = a;
+    }
+    if (n < argc) argv[n] = NULL;
+    return n;
+}
+
+static int text_rows_now() { return gfx_has_ega() ? _farpeekb(_dos_ds, 0x484) + 1 : 25; }
+
+// The mode that is on now, with our numbers for the changed mode 3
+static int text_detect() {
+    int mode = gfx_current_mode();
+    if (mode == 2 || mode == 3) switch (text_rows_now()) {
+        case 28: return TEXT_80X28;
+        case 30: return TEXT_80X30;
+        case 43: return TEXT_80X43;
+        case 50: return TEXT_80X50;
+    }
+    return mode;
+}
+
+static int text_scan_lines(int choice) { gfx_call(0x1200 | choice, 0x30, 0, 0); return (gr_ax & 255) == 0x12; } // 1 = 350, 2 = 400
+static int text_crtc(int index) { outportb(0x3D4, index); return inportb(0x3D5); }
+static void text_set_crtc(int index, int value) { outportb(0x3D4, index); outportb(0x3D5, value); }
+
+// 80x25 (400 lines, 70 Hz) becomes 480 lines at 60 Hz: the vertical timing of the standard mode 12h
+static int text_480_lines() {
+    static const unsigned char timing[7][2] = {{0x06, 0x0B}, {0x07, 0x3E}, {0x10, 0xEA}, {0x11, 0x8C}, {0x12, 0xDF}, {0x15, 0xE7}, {0x16, 0x04}};
+    // Only on a card whose mode 3 has the standard VGA values
+    if (text_crtc(0x06) != 0xBF || text_crtc(0x07) != 0x1F || text_crtc(0x12) != 0x8F || text_crtc(0x09) != 0x4F) return 0;
+    text_set_crtc(0x11, text_crtc(0x11) & 0x7F); // unlocks registers 0 to 7
+    outportb(0x3C2, (inportb(0x3CC) & 0x3F) | 0xC0);
+    for (int i = 0; i < 7; i++) text_set_crtc(timing[i][0], timing[i][1]);
+    for (int i = 0; i < 7; i++) if (text_crtc(timing[i][0]) != timing[i][1]) return 0;
+    _farpokeb(_dos_ds, 0x484, 30 - 1);
+    _farpokew(_dos_ds, 0x44C, 80 * 30 * 2);
+    return 1;
+}
+
+// Returns 0, in plain 80x25, if the card refused the mode
+static int text_set(int mode) {
+    int vga = gfx_has_vga(), ok = 1;
+    if (mode == TEXT_80X28 || mode == TEXT_80X30 || mode == TEXT_80X43 || mode == TEXT_80X50) {
+        if (!gfx_has_ega()) return 0;
+        if (vga && !text_scan_lines(mode == TEXT_80X43 ? 1 : 2) && mode == TEXT_80X43) ok = 0;
+        if (ok) {
+            gfx_call(3, 0, 0, 0);
+            if (mode == TEXT_80X30) ok = vga && text_480_lines();
+            else gfx_call(mode == TEXT_80X28 ? 0x1111 : 0x1112, 0, 0, 0);
+        }
+        if (vga && mode == TEXT_80X43) text_scan_lines(2); // for the next mode change
+    } else if (mode >= 0x100) {
+        gfx_call(0x4F02, mode, 0, 0);
+        ok = (gr_ax == 0x004F);
+    } else {
+        if (vga && mode <= 3) text_scan_lines(2);
+        gfx_call(mode, 0, 0, 0);
+        gfx_call(0x0F00, 0, 0, 0);
+        ok = ((gr_ax & 0x7F) == (unsigned int)mode);
+    }
+    if (ok && vga) { // it must be colour text at B800h
+        outportb(0x3CE, 6);
+        ok = ((inportb(0x3CF) & 0x0D) == 0x0C);
+    }
+    if (ok) return 1;
+    if (vga) text_scan_lines(2);
+    gfx_call(3, 0, 0, 0);
+    return 0;
+}
+
+// The name of the video card's maker, in capitals. Empty without a VESA BIOS
+static void text_card_name(char* name, int size) {
+    unsigned char info[256]; __dpmi_regs r;
+    name[0] = '\0';
+    memset(info, 0, sizeof(info)); dosmemput(info, 256, __tb);
+    memset(&r, 0, sizeof(r)); r.x.ax = 0x4F00; r.x.es = __tb >> 4; r.x.di = __tb & 15;
+    __dpmi_int(0x10, &r);
+    dosmemget(__tb, 256, info);
+    if (r.x.ax != 0x004F || memcmp(info, "VESA", 4) != 0) return;
+    unsigned long at = (info[8] | (info[9] << 8)) * 16UL + (info[6] | (info[7] << 8));
+    int i;
+    for (i = 0; i < size - 1; i++) { name[i] = toupper(_farpeekb(_dos_ds, at + i)); if (!name[i]) break; }
+    name[i] = '\0';
+}
+
+static int text_set_size(int cols, int rows) {
+    char card[64]; text_card_name(card, sizeof(card));
+    for (unsigned int i = 0; i < sizeof(text_modes_known) / sizeof(text_modes_known[0]); i++) {
+        const TextMode& m = text_modes_known[i];
+        if (m.cols != cols || m.rows != rows || (m.chip && !strstr(card, m.chip))) continue;
+        if (m.mode >= 0x100 && m.mode < 0x1000 && (!card[0] || gfx_probe(m.mode) != 0 || !(gfx_info[0] & 1))) continue;
+        if (text_set(m.mode) && _farpeekw(_dos_ds, 0x44A) == cols && text_rows_now() == rows) return 1;
+    }
+    return 0;
+}
+
+static void text_restore() {
+    if (text_old_mode < 0) return;
+    // Our own numbers (0x1111 and so on) must not reach the VESA BIOS: it drops the 1000h
+    if (text_old_mode < 0x1000 && gfx_probe(text_old_mode) != 0) gfx_set_mode(text_old_mode); else text_set(text_old_mode);
+    gfx_kind = 0;
+    text_old_mode = -1;
+}
+
+// Sets the mode of the /T switch. DOS gets its own mode back at the end
+void text_setup() {
+    text_old_mode = text_detect();
+    if (text_wanted == 1 ? text_set_size(text_cols, text_rows) : text_set(text_wanted)) { atexit(text_restore); return; }
+    text_restore();
+    comp_say("This video card does not have that text mode");
+}
