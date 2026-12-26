@@ -324,13 +324,16 @@ void refill_stream() {
 void toggle_companion();
 
 // --- SCREEN LAYOUT & GRAPHICS MODES (GFXTEXT.H, shared with NOTE16/NOTE32, included at the end) ---
-// The player is always 80x25 cells. On bigger screens it sits in the middle.
+// In text modes the player is 80x25 cells. On bigger text screens it sits in the middle.
 int SCREEN_COLS = 80, SCREEN_ROWS = 25;
 int font_height = 16;
 int video_mode = 3;
-int stretch_on = 0; // graphics modes: the 80x25 cells are sized to fill the screen (end of this file)
-void stretch_setup();
-void stretch_flush();
+// Graphics modes: letters keep the size of their font, so more than 80x25 of them fit. Every page is
+// laid out for 80x25 and gets these extra columns and rows for its lists, texts and bars.
+// Both are 0 in text modes.
+int XC = 0, XR = 0;
+int lay_x = 0, lay_y = 0;  // where the mouse is in the 80x25 layout
+#define GFX_MAX_COLS 256
 int origin_col = 0, origin_row = 0;
 extern int gfx_kind;       // 0 = text mode
 extern int gfx_w;
@@ -1321,7 +1324,7 @@ void print_theme_line(int y, const char* label, int current_val, int use_color, 
     // --- NEW SAFE WIPE LOGIC ---
     // Clears exactly up to the right border (column 78) without wrapping!
     if (!use_color) {
-        for (int i = 4 + strlen(buf); i < 79; i++) {
+        for (int i = 4 + strlen(buf); i < 79+XC; i++) {
             set_char(y, i, ' ', bg);
         }
     }
@@ -1339,27 +1342,37 @@ void print_theme_line(int y, const char* label, int current_val, int use_color, 
     }
 }
 
+// A line of the 80-column layout; the character in column 'at' is repeated to fill the extra columns
+void print_wide_str(int r, const char* str, int at, unsigned char color) {
+    int c = 0;
+    for (int i = 0; str[i]; i++) {
+        unsigned char ch = decode_char(str[i]);
+        set_char(r, c++, ch, color);
+        if (i == at) for (int k = 0; k < XC; k++) set_char(r, c++, ch, color);
+    }
+}
+
 void clear_inner_ui() {
     unsigned char bg = get_bg_color();
-    for (int r = 3; r <= 17; r++) {
-        for (int c = 1; c < 79; c++) set_char(r, c, ' ', bg);
+    for (int r = 3; r <= 17+XR; r++) {
+        for (int c = 1; c < 79+XC; c++) set_char(r, c, ' ', bg);
     }
 }
 
 void draw_player_btn(int x, int w, const char* icon, unsigned char border_col, unsigned char icon_col) {
-    set_char(21, x, 0xDA, border_col);
-     for(int i=1; i<w-1; i++) set_char(21, x+i, 0xC4, border_col); set_char(21, x+w-1, 0xBF, border_col);
-    set_char(22, x, 0xB3, border_col); print_text(22, x+1, icon, icon_col); set_char(22, x+w-1, 0xB3, border_col);
-    set_char(23, x, 0xC0, border_col);
-    for(int i=1; i<w-1; i++) set_char(23, x+i, 0xC4, border_col); set_char(23, x+w-1, 0xD9, border_col);
+    set_char(21+XR, x, 0xDA, border_col);
+     for(int i=1; i<w-1; i++) set_char(21+XR, x+i, 0xC4, border_col); set_char(21+XR, x+w-1, 0xBF, border_col);
+    set_char(22+XR, x, 0xB3, border_col); print_text(22+XR, x+1, icon, icon_col); set_char(22+XR, x+w-1, 0xB3, border_col);
+    set_char(23+XR, x, 0xC0, border_col);
+    for(int i=1; i<w-1; i++) set_char(23+XR, x+i, 0xC4, border_col); set_char(23+XR, x+w-1, 0xD9, border_col);
 }
 
 void draw_player_btn2(int x, int w, const char* icon, unsigned char border_col, unsigned char icon_col) {
-    set_char(21, x, 0xDA, border_col);
-     for(int i=1; i<w-1; i++) set_char(21, x+i, 0xC4, border_col); set_char(21, x+w-1, 0xBF, border_col);
-    set_char(22, x, 0xB3, border_col); print_text(22, x+1, icon, icon_col); set_char(22, x+w-1, 0xB3, border_col);
-    set_char(23, x, 0xC0, border_col);
-    for(int i=1; i<w-1; i++) set_char(23, x+i, 0xC4, border_col); set_char(23, x+w-1, 0xD9, border_col);
+    set_char(21+XR, x, 0xDA, border_col);
+     for(int i=1; i<w-1; i++) set_char(21+XR, x+i, 0xC4, border_col); set_char(21+XR, x+w-1, 0xBF, border_col);
+    set_char(22+XR, x, 0xB3, border_col); print_text(22+XR, x+1, icon, icon_col); set_char(22+XR, x+w-1, 0xB3, border_col);
+    set_char(23+XR, x, 0xC0, border_col);
+    for(int i=1; i<w-1; i++) set_char(23+XR, x+i, 0xC4, border_col); set_char(23+XR, x+w-1, 0xD9, border_col);
 }
 
 void init_ui(const char* filename) {
@@ -1368,27 +1381,27 @@ void init_ui(const char* filename) {
     unsigned char ac = get_accent_color();
     force_ui_redraw = 1;
     
-    for(int r = 0; r < 25; r++) {
-        for(int c = 0; c < 80; c++) set_char(r, c, ' ', bg);
+    for(int r = 0; r < 25+XR; r++) {
+        for(int c = 0; c < 80+XC; c++) set_char(r, c, ' ', bg);
     }
 
     if (ui_view == 0 || ui_view == 3 || ui_view == 4) {
         const char* base_filename = get_basename(filename);
         
-        draw_frame(0, 0, 79, 24, bg);
-        set_char(2, 0, 0xC3, bg); for(int i=1; i<79; i++) set_char(2, i, 0xC4, bg); set_char(2, 79, 0xB4, bg);
-        if (strlen(base_filename) <= 48){
+        draw_frame(0, 0, 79+XC, 24+XR, bg);
+        set_char(2, 0, 0xC3, bg); for(int i=1; i<79+XC; i++) set_char(2, i, 0xC4, bg); set_char(2, 79+XC, 0xB4, bg);
+        if (strlen(base_filename) <= 48 + XC){
             print_fmt(1, 2, bg, "File \xB3 Audio \xB3 Visual \xB3 %s", base_filename); 
         }
         else {
-            print_fmt(1, 2, bg, "File \xB3 Audio \xB3 Visual \xB3 %.45s...", base_filename); 
+            print_fmt(1, 2, bg, "File \xB3 Audio \xB3 Visual \xB3 %.*s...", 45 + XC, base_filename); 
         }
-        print_text(1, 75, "\xB3 X ", bg); 
+        print_text(1, 75+XC, "\xB3 X ", bg); 
         
         print_text(0, 7, "\xC2", bg); print_text(2, 7, "\xC1", bg);
         print_text(0, 15, "\xC2", bg); print_text(2, 15, "\xC1", bg);
         print_text(0, 24, "\xC2", bg); print_text(2, 24, "\xC1", bg);
-        print_text(0, 75, "\xC2", bg); print_text(2, 75, "\xC1", bg);
+        print_text(0, 75+XC, "\xC2", bg); print_text(2, 75+XC, "\xC1", bg);
 
         if (ui_view == 0) { // Only draw ID3 logic in Player view
             char full_title[128] = {0};
@@ -1402,7 +1415,7 @@ void init_ui(const char* filename) {
                 strcpy(full_title, base_filename);
             }
 
-            int max_len = 62; // The maximum characters that can fit on one line before hitting the right border
+            int max_len = 62 + XC; // The maximum characters that can fit on one line before hitting the right border
             
             // 2. Wrap if necessary
             if (strlen(full_title) <= max_len) {
@@ -1414,14 +1427,14 @@ void init_ui(const char* filename) {
                 while (break_idx > 30 && full_title[break_idx] != ' ' && full_title[break_idx] != '-') break_idx--;
                 if (break_idx == 30) break_idx = max_len; // Failsafe hard break if it's one massive word
 
-                char line1[65] = {0};
+                char line1[300] = {0};
                 strncpy(line1, full_title, break_idx);
                 print_fmt(4, 2, ac, "Now Playing: %s", line1);
 
                 int start2 = break_idx;
                 if (full_title[start2] == ' ') start2++; // Skip the leading space on line 2 so it doesn't indent weirdly
 
-                char line2[65] = {0};
+                char line2[300] = {0};
                 strncpy(line2, full_title + start2, max_len); 
                 
                 // If it STILL overflows line 2, safely append an ellipsis
@@ -1434,20 +1447,20 @@ void init_ui(const char* filename) {
             }
         }
         
-        set_char(18, 0, 0xC3, bg);
-        for(int i=1; i<=7; i++) set_char(18, i, 0xC4, bg); set_char(18, 8, 0xC2, bg); 
-        for(int i=9; i<=70; i++) set_char(18, i, 0xC4, bg); set_char(18, 71, 0xC2, bg); 
-        for(int i=72; i<=78; i++) set_char(18, i, 0xC4, bg); set_char(18, 79, 0xB4, bg); 
-        set_char(19, 0, 0xB3, bg); 
-        print_text(19, 2, "00:00", bg); 
-        set_char(19, 8, 0xB3, bg); 
-        set_char(19, 71, 0xB3, bg); 
-        print_text(19, 73, "00:00", bg); 
-        set_char(19, 79, 0xB3, bg); 
-        set_char(20, 0, 0xC3, bg); 
-        for(int i=1; i<=7; i++) set_char(20, i, 0xC4, bg); set_char(20, 8, 0xC1, bg); 
-        for(int i=9; i<=70; i++) set_char(20, i, 0xC4, bg); set_char(20, 71, 0xC1, bg); 
-        for(int i=72; i<=78; i++) set_char(20, i, 0xC4, bg); set_char(20, 79, 0xB4, bg); 
+        set_char(18+XR, 0, 0xC3, bg);
+        for(int i=1; i<=7; i++) set_char(18+XR, i, 0xC4, bg); set_char(18+XR, 8, 0xC2, bg); 
+        for(int i=9; i<=70+XC; i++) set_char(18+XR, i, 0xC4, bg); set_char(18+XR, 71+XC, 0xC2, bg); 
+        for(int i=72+XC; i<=78+XC; i++) set_char(18+XR, i, 0xC4, bg); set_char(18+XR, 79+XC, 0xB4, bg); 
+        set_char(19+XR, 0, 0xB3, bg); 
+        print_text(19+XR, 2, "00:00", bg); 
+        set_char(19+XR, 8, 0xB3, bg); 
+        set_char(19+XR, 71+XC, 0xB3, bg); 
+        print_text(19+XR, 73+XC, "00:00", bg); 
+        set_char(19+XR, 79+XC, 0xB3, bg); 
+        set_char(20+XR, 0, 0xC3, bg); 
+        for(int i=1; i<=7; i++) set_char(20+XR, i, 0xC4, bg); set_char(20+XR, 8, 0xC1, bg); 
+        for(int i=9; i<=70+XC; i++) set_char(20+XR, i, 0xC4, bg); set_char(20+XR, 71+XC, 0xC1, bg); 
+        for(int i=72+XC; i<=78+XC; i++) set_char(20+XR, i, 0xC4, bg); set_char(20+XR, 79+XC, 0xB4, bg); 
         
         force_ui_redraw = 1;
     }
@@ -1478,7 +1491,7 @@ void refresh_screen() {
         _farpokeb(_dos_ds, cell, CURSOR_CHAR); 
         _farpokeb(_dos_ds, cell + 1, (col & 0xF0) | ((col >> 4) == 15 ? 0 : 15));
     }
-    if (stretch_on) stretch_flush(); else gfx_flush();
+    gfx_flush();
     if (show) { _farpokeb(_dos_ds, cell, ch); _farpokeb(_dos_ds, cell + 1, col); }
 }
 
@@ -1499,11 +1512,11 @@ void setup_screen() {
     int mode = (gfx_wanted > 0) ? gfx_wanted : gfx_current_mode();
     if (gfx_wanted >= 0 && gfx_probe(mode) == 1 && gfx_w < 640) gfx_wanted = -1;
     gfx_setup();
-    stretch_setup();
-    if (gfx_kind) { atexit(gfx_shutdown); if (stretch_on) atexit(stretch_flush); }
+    if (gfx_kind) atexit(gfx_shutdown);
     
     if (SCREEN_COLS < 80) { SCREEN_COLS = 80; } // 40-column text: same as before
-    origin_col = (SCREEN_COLS - 80) / 2; origin_row = (SCREEN_ROWS - 25) / 2;
+    if (gfx_kind && SCREEN_ROWS >= 25) { XC = SCREEN_COLS - 80; XR = SCREEN_ROWS - 25; } // use the whole picture
+    else { origin_col = (SCREEN_COLS - 80) / 2; origin_row = (SCREEN_ROWS - 25) / 2; }
     if (gfx_kind || origin_col || origin_row) clear_whole_screen();
 }
 
@@ -1518,8 +1531,8 @@ int init_mouse() {
     unsigned char first_byte = _farpeekb(_dos_ds, ((vec >> 16) << 4) + (vec & 0xFFFF));
     if (first_byte == 0xCF) { has_mouse = 0; return 0; } // 0xCF is a dummy IRET
 
-    union REGS regs; regs.x.ax = INIT_MOUSE; int86(MOUSE_INT, &regs, &regs); 
-    if (regs.x.ax == 0xFFFF) { 
+    union REGS regs; memset(&regs, 0, sizeof(regs)); regs.x.ax = INIT_MOUSE; int86(MOUSE_INT, &regs, &regs); 
+    if (regs.w.ax == 0xFFFF) { 
         load_cursor_glyph(); regs.x.ax = 0x000A; regs.x.bx = 0x0000; regs.x.cx = 0xF000; regs.x.dx = 0x0F00 | CURSOR_CHAR; 
         int86(MOUSE_INT, &regs, &regs); 
         if (gfx_kind || SCREEN_COLS != 80 || SCREEN_ROWS != 25) { // 8 mouse steps per cell on every screen
@@ -1530,7 +1543,32 @@ int init_mouse() {
     } 
     has_mouse = 0; return 0; 
 }
-void update_mouse() { if (!has_mouse) return; union REGS regs; regs.x.ax = GET_MOUSE_STATUS; int86(MOUSE_INT, &regs, &regs); mouse_x = regs.x.cx / 8 - origin_col; mouse_y = regs.x.dx / 8 - origin_row; mouse_left = (regs.x.bx & 1); mouse_right = (regs.x.bx & 2); }
+// Takes the extra columns or rows after position 'split' out again
+int squeeze(int v, int split, int extra) { return (v <= split) ? v : ((v <= split + extra) ? split : v - extra); }
+
+// Finds lay_x, lay_y: the mouse position as if the page had 80x25 cells
+void map_mouse() {
+    lay_x = mouse_x; lay_y = mouse_y;
+    if (!XC && !XR) return;
+    if (ui_view == 2) { // Settings: only the top bar, the frame and the Save button move
+        int save = (current_settings_tab == 3 || current_settings_tab == 4);
+        lay_y = squeeze(mouse_y, save ? 19 : 23, XR);
+        if (lay_y <= 4) lay_x = squeeze(mouse_x, 66, XC);
+        else if (save && lay_y >= 20) lay_x = squeeze(mouse_x, 60, XC);
+        else if (lay_x > 79) lay_x = 79;
+        return;
+    }
+    lay_y = squeeze(mouse_y, 15, XR);
+    if (ui_view == 1) lay_x = squeeze(mouse_x, 40, XC);
+    else if (lay_y >= 21 && lay_y <= 23) { // Player buttons: left, middle and right group
+        if (mouse_x >= 66 + XC) lay_x = mouse_x - XC;
+        else if (mouse_x >= 19 + XC / 2) { lay_x = mouse_x - XC / 2; if (lay_x > 60) lay_x = 60; }
+        else if (mouse_x > 13) lay_x = 13;
+    }
+    else lay_x = squeeze(mouse_x, (ui_view == 3 && lay_y == 17) ? 71 : 68, XC);
+}
+// Mouse drivers are 16-bit: they leave the upper half of each register as it was, so clear it first and read only the lower half
+void update_mouse() { if (!has_mouse) return; union REGS regs; memset(&regs, 0, sizeof(regs)); regs.x.ax = GET_MOUSE_STATUS; int86(MOUSE_INT, &regs, &regs); mouse_x = regs.w.cx / 8 - origin_col; mouse_y = regs.w.dx / 8 - origin_row; mouse_left = (regs.w.bx & 1); mouse_right = (regs.w.bx & 2); map_mouse(); }
 
 // --- VISUALIZER ANALYSIS ENGINE ---
 // The bars used to be measured while the DMA buffer was being FILLED. That only happens once per
@@ -1680,11 +1718,13 @@ void draw_visualizer() {
     unsigned char dim = get_dim_color();
     unsigned char ac = get_accent_color();
     
-    int mouse_in_vis = (has_mouse && mouse_y >= 6 && mouse_y <= 16);
+    int mouse_in_vis = (has_mouse && mouse_y >= 6 && mouse_y <= 16 + XR);
     if (mouse_in_vis) hide_mouse();
 
     if (visualizer_mode == 1) { // bars visualizer
-        int max_val = 32768, max_height = 8, start_row = 14, start_col = 15, bar_spacing = 5; 
+        int max_val = 32768, max_height = 8 + XR, start_row = 14 + XR;
+        int bar_spacing = 5 + XC / NUM_BANDS, bar_cells = bar_spacing - 2;
+        int start_col = 15 + (XC - NUM_BANDS * (bar_spacing - 5)) / 2;
         int fall_per_ms = (vis_bar_falloff == 0) ? 35 : ((vis_bar_falloff == 1) ? 105 : 245);
         int use_halves = (vis_bar_style == 0 && setting_ansi_mode && !gfx_no_high_chars); // Half blocks double the bar resolution
         
@@ -1701,14 +1741,15 @@ void draw_visualizer() {
                 
                 // Color Zones mapping to your UI settings
                 unsigned char fg = vis_bar_c1; 
-                if (r > 3) fg = vis_bar_c2; 
-                if (r > 5) fg = vis_bar_c3;
+                int zone = r * 8 / max_height;
+                if (zone > 3) fg = vis_bar_c2; 
+                if (zone > 5) fg = vis_bar_c3;
                 
                 // Dynamic Bar Styles
                 char bar_char = 0xDB;
                 if (vis_bar_style == 1) { // Shaded Style
-                    if (r > 5) bar_char = 178;      // Darkest
-                    else if (r > 3) bar_char = 177; // Medium
+                    if (zone > 5) bar_char = 178;      // Darkest
+                    else if (zone > 3) bar_char = 177; // Medium
                     else bar_char = 176;            // Lightest
                 }
 
@@ -1722,41 +1763,35 @@ void draw_visualizer() {
                 // -----------------------------
 
                 if (r < height) { 
-                    set_char(draw_row, col, bar_char, color); 
-                    set_char(draw_row, col+1, bar_char, color); 
-                    set_char(draw_row, col+2, bar_char, color); 
+                    for (int k = 0; k < bar_cells; k++) set_char(draw_row, col + k, bar_char, color); 
                 } 
                 else if (r == half_row) {
                     unsigned char half_color = setting_color ? ((bg & 0xF0) | fg) : ac;
-                    set_char(draw_row, col, 220, half_color); 
-                    set_char(draw_row, col+1, 220, half_color); 
-                    set_char(draw_row, col+2, 220, half_color); 
+                    for (int k = 0; k < bar_cells; k++) set_char(draw_row, col + k, 220, half_color); 
                 }
                 else if (vis_bar_peaks && r == peak_h && peak_h > 0) { 
                     // Draw hovering peak cap (220 is the bottom-half block)
                     unsigned char cap_color = setting_color ? ((bg & 0xF0) | fg) : ac;
-                    set_char(draw_row, col, 220, cap_color); 
-                    set_char(draw_row, col+1, 220, cap_color); 
-                    set_char(draw_row, col+2, 220, cap_color); 
+                    for (int k = 0; k < bar_cells; k++) set_char(draw_row, col + k, 220, cap_color); 
                 }
                 else { 
-                    set_char(draw_row, col, ' ', bg); set_char(draw_row, col+1, ' ', bg); set_char(draw_row, col+2, ' ', bg); 
+                    for (int k = 0; k < bar_cells; k++) set_char(draw_row, col + k, ' ', bg); 
                 }
             }
         }
     }
     else if (visualizer_mode == 2) { 
-        int max_val = 32768, bar_width = 60;  
+        int max_val = 32768, bar_width = 60 + XC, top = 9 + XR / 2;  
         int fall_per_ms = (vis_vu_falloff == 0) ? 70 : ((vis_vu_falloff == 1) ? 175 : 350);
         for (int c = 0; c < 2; c++) move_level(&vu_level[c], &vu_peak[c], vu_target[c], ms, fall_per_ms);
         
         int left_h = (vu_level[0] * bar_width + max_val / 2) / max_val, right_h = (vu_level[1] * bar_width + max_val / 2) / max_val;
         int left_p = (vu_peak[0] * bar_width) / max_val, right_p = (vu_peak[1] * bar_width) / max_val;
         
-        if (global_out_channels == 1) print_text(9, 7, "C [", bg); else print_text(9, 7, "L [", bg); 
+        if (global_out_channels == 1) print_text(top, 7, "C [", bg); else print_text(top, 7, "L [", bg); 
         for (int i = 0; i < bar_width; i++) { 
             // Color Zones mapping to your UI settings
-            unsigned char fg = vis_vu_c1; if (i > 35) fg = vis_vu_c2; if (i > 50) fg = vis_vu_c3; 
+            unsigned char fg = vis_vu_c1; if (i * 60 / bar_width > 35) fg = vis_vu_c2; if (i * 60 / bar_width > 50) fg = vis_vu_c3; 
             
             // --- THE MOUSE SHADOW HACK ---
             unsigned char current_bg = (bg & 0xF0);
@@ -1767,16 +1802,16 @@ void draw_visualizer() {
             unsigned char flat_color = setting_color ? ((bg & 0xF0) | fg) : ac; // Prevents the thin '|' from having an ugly background box
             // -----------------------------
             
-            if (i < left_h) set_char(9, 10 + i, 0xDB, color); 
-            else if (vis_vu_peaks && i == left_p && left_p > 0) set_char(9, 10 + i, '|', flat_color);
-            else set_char(9, 10 + i, 0xB0, dim); 
+            if (i < left_h) set_char(top, 10 + i, 0xDB, color); 
+            else if (vis_vu_peaks && i == left_p && left_p > 0) set_char(top, 10 + i, '|', flat_color);
+            else set_char(top, 10 + i, 0xB0, dim); 
         } 
-        print_text(9, 10 + bar_width, "]", bg);
+        print_text(top, 10 + bar_width, "]", bg);
         
         if (global_out_channels == 2) { 
-            print_text(11, 7, "R [", bg); 
+            print_text(top + 2, 7, "R [", bg); 
             for (int i = 0; i < bar_width; i++) { 
-                unsigned char fg = vis_vu_c1; if (i > 35) fg = vis_vu_c2; if (i > 50) fg = vis_vu_c3; 
+                unsigned char fg = vis_vu_c1; if (i * 60 / bar_width > 35) fg = vis_vu_c2; if (i * 60 / bar_width > 50) fg = vis_vu_c3; 
                 
                 // --- THE MOUSE SHADOW HACK ---
                 unsigned char current_bg = (bg & 0xF0);
@@ -1787,11 +1822,11 @@ void draw_visualizer() {
                 unsigned char flat_color = setting_color ? ((bg & 0xF0) | fg) : ac;
                 // -----------------------------
                 
-                if (i < right_h) set_char(11, 10 + i, 0xDB, color); 
-                else if (vis_vu_peaks && i == right_p && right_p > 0) set_char(11, 10 + i, '|', flat_color);
-                else set_char(11, 10 + i, 0xB0, dim); 
+                if (i < right_h) set_char(top + 2, 10 + i, 0xDB, color); 
+                else if (vis_vu_peaks && i == right_p && right_p > 0) set_char(top + 2, 10 + i, '|', flat_color);
+                else set_char(top + 2, 10 + i, 0xB0, dim); 
             } 
-            print_text(11, 10 + bar_width, "]", bg); 
+            print_text(top + 2, 10 + bar_width, "]", bg); 
         }
     }
     else if (visualizer_mode == 3) { 
@@ -1861,19 +1896,19 @@ void draw_playlist() {
 
     int current_hover = 0;
     if (setting_hover_effects) {
-        if (mouse_y >= 5 && mouse_y <= 15 && mouse_x >= 1 && mouse_x <= 76) {
+        if (mouse_y >= 5 && mouse_y <= 15 + XR && mouse_x >= 1 && mouse_x <= 76 + XC) {
             int hover_idx = queue_scroll + (mouse_y - 5);
             if (hover_idx < queue_count) current_hover = 500 + hover_idx;
-        } else if (mouse_y == 17) {
-            if (mouse_x >= 1 && mouse_x <= 19) current_hover = 410; // Save
-            else if (mouse_x >= 21 && mouse_x <= 34) current_hover = 411; // Add
-            else if (mouse_x >= 36 && mouse_x <= 48) current_hover = 412; // Clear
-            else if (mouse_x >= 50 && mouse_x <= 60) current_hover = 413; // Move Down
-            else if (mouse_x >= 62 && mouse_x <= 70) current_hover = 414; // Move Up
-            else if (mouse_x >= 72 && mouse_x <= 76) current_hover = 415; // Del
-            else if (mouse_x == 78) current_hover = 417; // Down Arrow
-        } else if (mouse_y == 3) {
-            if (mouse_x == 78) current_hover = 416; // Up Arrow
+        } else if (lay_y == 17) {
+            if (lay_x >= 1 && lay_x <= 19) current_hover = 410; // Save
+            else if (lay_x >= 21 && lay_x <= 34) current_hover = 411; // Add
+            else if (lay_x >= 36 && lay_x <= 48) current_hover = 412; // Clear
+            else if (lay_x >= 50 && lay_x <= 60) current_hover = 413; // Move Down
+            else if (lay_x >= 62 && lay_x <= 70) current_hover = 414; // Move Up
+            else if (lay_x >= 72 && lay_x <= 76) current_hover = 415; // Del
+            else if (lay_x == 78) current_hover = 417; // Down Arrow
+        } else if (lay_y == 3) {
+            if (lay_x == 78) current_hover = 416; // Up Arrow
         }
     }
 
@@ -1888,53 +1923,54 @@ void draw_playlist() {
 
     if (full_redraw) {
         // Clear main rect
-        for (int r = 3; r <= 17; r++) {
-            for (int c = 1; c < 79; c++) set_char(r, c, ' ', bg);
+        for (int r = 3; r <= 17+XR; r++) {
+            for (int c = 1; c < 79+XC; c++) set_char(r, c, ' ', bg);
         }
         
         // Row 2: Replace standard player line to connect UI up to tabs
-        set_char(2, 0, 0xC3, bg); for(int i=1; i<79; i++) set_char(2, i, 0xC4, bg);
-        set_char(2, 7, 0xC1, bg); set_char(2, 15, 0xC1, bg); set_char(2, 24, 0xC1, bg); set_char(2, 75, 0xC1, bg);
-        set_char(2, 77, 0xC2, bg); set_char(2, 79, 0xB4, bg);
+        set_char(2, 0, 0xC3, bg); for(int i=1; i<79+XC; i++) set_char(2, i, 0xC4, bg);
+        set_char(2, 7, 0xC1, bg); set_char(2, 15, 0xC1, bg); set_char(2, 24, 0xC1, bg); set_char(2, 75+XC, 0xC1, bg);
+        set_char(2, 77+XC, 0xC2, bg); set_char(2, 79+XC, 0xB4, bg);
         
         // Row 3: Header, Track Counter & Up Arrow
         print_text(3, 2, " Playlist View", bg);
         char trk_buf[30]; sprintf(trk_buf, "Total Tracks: %-4d", queue_count);
-        print_text(3, 55, trk_buf, bg);
-        set_char(3, 77, 0xB3, bg);
+        print_text(3, 55+XC, trk_buf, bg);
+        set_char(3, 77+XC, 0xB3, bg);
         
         // Row 4: Separator
-        set_char(4, 0, 0xC3, bg); for(int i=1; i<77; i++) set_char(4, i, 0xC4, bg);
-        set_char(4, 77, 0xC5, bg); set_char(4, 78, 0xC4, bg); set_char(4, 79, 0xB4, bg);
+        set_char(4, 0, 0xC3, bg); for(int i=1; i<77+XC; i++) set_char(4, i, 0xC4, bg);
+        set_char(4, 77+XC, 0xC5, bg); set_char(4, 78+XC, 0xC4, bg); set_char(4, 79+XC, 0xB4, bg);
 
         // Right vertical separator for rows 5-15
-        for (int r = 5; r <= 15; r++) set_char(r, 77, 0xB3, bg);
+        for (int r = 5; r <= 15+XR; r++) set_char(r, 77+XC, 0xB3, bg);
         
         // Row 16: Separator above new buttons
-        set_char(16, 0, 0xC3, bg); for(int i=1; i<79; i++) set_char(16, i, 0xC4, bg);
-        set_char(16, 20, 0xC2, bg); set_char(16, 35, 0xC2, bg); set_char(16, 49, 0xC2, bg);
-        set_char(16, 61, 0xC2, bg); set_char(16, 71, 0xC2, bg); set_char(16, 77, 0xC5, bg);
-        set_char(16, 79, 0xB4, bg);
+        set_char(16+XR, 0, 0xC3, bg); for(int i=1; i<79+XC; i++) set_char(16+XR, i, 0xC4, bg);
+        set_char(16+XR, 20, 0xC2, bg); set_char(16+XR, 35, 0xC2, bg); set_char(16+XR, 49, 0xC2, bg);
+        set_char(16+XR, 61, 0xC2, bg); set_char(16+XR, 71, 0xC2, bg); set_char(16+XR, 71+XC, 0xC2, bg); set_char(16+XR, 77+XC, 0xC5, bg);
+        set_char(16+XR, 79+XC, 0xB4, bg);
 
         // Row 18: Re-draw separator to link buttons to progress bar perfectly
-        set_char(18, 0, 0xC3, bg); for(int i=1; i<79; i++) set_char(18, i, 0xC4, bg);
-        set_char(18, 8, 0xC2, bg);  // Prog Bar Left
-        set_char(18, 20, 0xC1, bg); // Save Right
-        set_char(18, 35, 0xC1, bg); // Add Right
-        set_char(18, 49, 0xC1, bg); // Clear Right
-        set_char(18, 61, 0xC1, bg); // Down Right
-        set_char(18, 71, 0xC5, bg); // Up Right & Prog bar Right
-        set_char(18, 77, 0xC1, bg); // Del Right
-        set_char(18, 79, 0xB4, bg);
+        set_char(18+XR, 0, 0xC3, bg); for(int i=1; i<79+XC; i++) set_char(18+XR, i, 0xC4, bg);
+        set_char(18+XR, 8, 0xC2, bg);  // Prog Bar Left
+        set_char(18+XR, 20, 0xC1, bg); // Save Right
+        set_char(18+XR, 35, 0xC1, bg); // Add Right
+        set_char(18+XR, 49, 0xC1, bg); // Clear Right
+        set_char(18+XR, 61, 0xC1, bg); // Down Right
+        set_char(18+XR, 71, 0xC1, bg); set_char(18+XR, 71+XC, 0xC5, bg); // Up Right & Prog bar Right
+        set_char(18+XR, 77+XC, 0xC1, bg); // Del Right
+        set_char(18+XR, 79+XC, 0xB4, bg);
     }
 
     if (full_redraw || current_hover == 416 || last_hover == 416) {
-        set_char(3, 78, 30, (current_hover == 416) ? hl : bg);
+        set_char(3, 78+XC, 30, (current_hover == 416) ? hl : bg);
     }
 
     // Render Queue Items (Now looping to 11!)
     if (full_redraw || current_hover >= 500 || last_hover >= 500) {
-        for (int i = 0; i < 11; i++) {
+        int rows = 11 + XR, name_w = 42 + XC; if (name_w > 63) name_w = 63; // names are kept up to 63 letters
+        for (int i = 0; i < rows; i++) {
             int idx = queue_scroll + i;
             if (idx < queue_count) {
                 int is_hovered = (current_hover == 500 + idx);
@@ -1950,33 +1986,33 @@ void draw_playlist() {
                 
                 unsigned char c_col = row_bg | row_fg;
 
-                char row_buf[80], num_buf[5], disp_name[45], status[25] = "";
+                char row_buf[300], num_buf[12], disp_name[80], status[25] = "";
                 sprintf(num_buf, "%2d", idx + 1);
                 
-                if (strlen(queue_displays[idx]) > 42) {
-                    strncpy(disp_name, queue_displays[idx], 39); disp_name[39] = '\0'; strcat(disp_name, "...");
+                if (strlen(queue_displays[idx]) > name_w) {
+                    strncpy(disp_name, queue_displays[idx], name_w - 3); disp_name[name_w - 3] = '\0'; strcat(disp_name, "...");
                 } else strcpy(disp_name, queue_displays[idx]);
                 
                 if (is_playing) strcpy(status, "\x1B Currently Playing"); 
                 else if (idx == queue_current + 1) strcpy(status, "  Next");
 
-                sprintf(row_buf, " %s %-42s %-22s", num_buf, disp_name, status);
+                sprintf(row_buf, " %s %-*s %-22s", num_buf, name_w, disp_name, status);
                 print_text(5 + i, 1, row_buf, c_col);
             } else {
-                print_text(5 + i, 1, "                                                                            ", bg);
+                for (int c = 1; c <= 76+XC; c++) set_char(5 + i, c, ' ', bg);
             }
         }
         
         // Draw Scroll Thumb (Now scales perfectly from row 5 to 15)
-        if (queue_count > 11) {
-            int thumb_h = 121 / queue_count; if (thumb_h < 1) thumb_h = 1;
-            int thumb_pos = (queue_scroll * (11 - thumb_h)) / (queue_count - 11);
-            for (int r = 5; r <= 15; r++) {
-                if (r - 5 >= thumb_pos && r - 5 < thumb_pos + thumb_h) set_char(r, 78, 219, bg);
-                else set_char(r, 78, 0xB0, 0x08);
+        if (queue_count > rows) {
+            int thumb_h = rows * rows / queue_count; if (thumb_h < 1) thumb_h = 1;
+            int thumb_pos = (queue_scroll * (rows - thumb_h)) / (queue_count - rows);
+            for (int r = 5; r <= 15+XR; r++) {
+                if (r - 5 >= thumb_pos && r - 5 < thumb_pos + thumb_h) set_char(r, 78+XC, 219, bg);
+                else set_char(r, 78+XC, 0xB0, 0x08);
             }
         } else {
-            for (int r = 5; r <= 15; r++) set_char(r, 78, 0xB0, 0x08);
+            for (int r = 5; r <= 15+XR; r++) set_char(r, 78+XC, 0xB0, 0x08);
         }
     }
 
@@ -1986,13 +2022,13 @@ void draw_playlist() {
         unsigned char b3 = (current_hover == 412) ? hl : bg; unsigned char b4 = (current_hover == 413) ? hl : bg;
         unsigned char b5 = (current_hover == 414) ? hl : bg; unsigned char b6 = (current_hover == 415) ? cr : bg;
 
-        print_text(17, 1, " Save queue as m3u ", b1); set_char(17, 20, 0xB3, bg);
-        print_text(17, 21, " Add to queue ", b2); set_char(17, 35, 0xB3, bg);
-        print_text(17, 36, " Clear Queue ", b3); set_char(17, 49, 0xB3, bg);
-        print_text(17, 50, " Move Down ", b4); set_char(17, 61, 0xB3, bg);
-        print_text(17, 62, " Move Up ", b5); set_char(17, 71, 0xB3, bg);
-        print_text(17, 72, " Del ", b6); set_char(17, 77, 0xB3, bg);
-        set_char(17, 78, 31, (current_hover == 417) ? hl : bg); // Down arrow
+        print_text(17+XR, 1, " Save queue as m3u ", b1); set_char(17+XR, 20, 0xB3, bg);
+        print_text(17+XR, 21, " Add to queue ", b2); set_char(17+XR, 35, 0xB3, bg);
+        print_text(17+XR, 36, " Clear Queue ", b3); set_char(17+XR, 49, 0xB3, bg);
+        print_text(17+XR, 50, " Move Down ", b4); set_char(17+XR, 61, 0xB3, bg);
+        print_text(17+XR, 62, " Move Up ", b5); set_char(17+XR, 71, 0xB3, bg); set_char(17+XR, 71+XC, 0xB3, bg);
+        print_text(17+XR, 72+XC, " Del ", b6); set_char(17+XR, 77+XC, 0xB3, bg);
+        set_char(17+XR, 78+XC, 31, (current_hover == 417) ? hl : bg); // Down arrow
     }
 
 
@@ -2016,7 +2052,7 @@ void draw_media_info() {
     int current_hover = 0;
     if (setting_hover_effects) {
         // Detect hover over the Back button
-        if (mouse_y == 3 && mouse_x >= 69 && mouse_x <= 76) current_hover = 1; 
+        if (lay_y == 3 && lay_x >= 69 && lay_x <= 76) current_hover = 1; 
     }
 
     if (!force_redraw && current_hover == last_hover) return;
@@ -2030,14 +2066,14 @@ void draw_media_info() {
     if (full_redraw || current_hover != last_hover) {
         
         if (full_redraw) {
-            for (int r = 3; r <= 17; r++) { for (int c = 1; c < 79; c++) set_char(r, c, ' ', bg); }
-            set_char(2, 0, 0xC3, bg); for(int i=1; i<79; i++) set_char(2, i, 0xC4, bg);
-            set_char(2, 7, 0xC1, bg); set_char(2, 15, 0xC1, bg); set_char(2, 24, 0xC1, bg); set_char(2, 75, 0xC1, bg); set_char(2, 77, 0xC2, bg); set_char(2, 79, 0xB4, bg);
+            for (int r = 3; r <= 17+XR; r++) { for (int c = 1; c < 79+XC; c++) set_char(r, c, ' ', bg); }
+            set_char(2, 0, 0xC3, bg); for(int i=1; i<79+XC; i++) set_char(2, i, 0xC4, bg);
+            set_char(2, 7, 0xC1, bg); set_char(2, 15, 0xC1, bg); set_char(2, 24, 0xC1, bg); set_char(2, 75+XC, 0xC1, bg); set_char(2, 77+XC, 0xC2, bg); set_char(2, 79+XC, 0xB4, bg);
             
-            for (int r = 3; r <= 17; r++) set_char(r, 77, 0xB3, bg);
-            set_char(3, 78, 30, bg); set_char(17, 78, 31, bg); 
+            for (int r = 3; r <= 17+XR; r++) set_char(r, 77+XC, 0xB3, bg);
+            set_char(3, 78+XC, 30, bg); set_char(17+XR, 78+XC, 31, bg); 
             
-            char info_lines[40][80];
+            char info_lines[40][300];
             int line_count = 0;
             
             sprintf(info_lines[line_count++], " --- Media Info ---");
@@ -2051,36 +2087,37 @@ void draw_media_info() {
             const char* b_name = get_basename(app_filename);
             int name_len = strlen(b_name);
             
-            if (name_len <= 60) {
+            int wrap = 60 + XC; if (wrap > 250) wrap = 250;
+            if (name_len <= wrap) {
                 sprintf(info_lines[line_count++], " File Name:     %s", b_name);
             } else {
                 // Find a clean place to break (space or hyphen) for the first line
-                int break1 = 60;
+                int break1 = wrap;
                 while (break1 > 40 && b_name[break1] != ' ' && b_name[break1] != '-') break1--;
-                if (break1 == 40) break1 = 60; // Failsafe: Hard break if it's one giant word
+                if (break1 == 40) break1 = wrap; // Failsafe: Hard break if it's one giant word
                 
-                char line1[65] = {0}; 
+                char line1[300] = {0}; 
                 strncpy(line1, b_name, break1);
                 sprintf(info_lines[line_count++], " File Name:     %s", line1);
                 
                 int start2 = break1; 
                 if (b_name[start2] == ' ') start2++; // Skip the space so it doesn't indent weirdly
                 
-                if (name_len - start2 <= 60) {
+                if (name_len - start2 <= wrap) {
                     sprintf(info_lines[line_count++], "                %s", b_name + start2);
                 } else {
                     // Find a clean break for the second line if it's exceptionally long
-                    int break2 = 60;
+                    int break2 = wrap;
                     while (break2 > 40 && b_name[start2 + break2] != ' ' && b_name[start2 + break2] != '-') break2--;
-                    if (break2 == 40) break2 = 60;
+                    if (break2 == 40) break2 = wrap;
                     
-                    char line2[65] = {0}; 
+                    char line2[300] = {0}; 
                     strncpy(line2, b_name + start2, break2);
                     sprintf(info_lines[line_count++], "                %s", line2);
                     
                     int start3 = start2 + break2; 
                     if (b_name[start3] == ' ') start3++;
-                    sprintf(info_lines[line_count++], "                %.60s", b_name + start3);
+                    sprintf(info_lines[line_count++], "                %.*s", wrap, b_name + start3);
                 }
             }
             sprintf(info_lines[line_count++], " File Size:     %.2f MB", (float)file_size / 1048576.0f);
@@ -2106,7 +2143,7 @@ void draw_media_info() {
             sprintf(info_lines[line_count++], " Encoded By:    %s", strlen(id3_encoded_by) > 0 ? id3_encoded_by : "Unknown");
             sprintf(info_lines[line_count++], " Copyright:     %s", strlen(id3_copyright) > 0 ? id3_copyright : "Unknown");
             
-            int visible_lines = 15;
+            int visible_lines = 15 + XR;
             
             // Failsafe clamp to prevent scrolling past the data!
             int max_scroll = line_count - visible_lines; if (max_scroll < 0) max_scroll = 0;
@@ -2116,9 +2153,9 @@ void draw_media_info() {
             for (int i = 0; i < visible_lines; i++) {
                 int idx = info_scroll + i;
                 if (idx < line_count) {
-                    char padded_line[80];
+                    char padded_line[300];
                     // --- ADD .76 TO THE FORMATTER HERE! ---
-                    sprintf(padded_line, "%-76.76s", info_lines[idx]); 
+                    sprintf(padded_line, "%-*.*s", 76 + XC, 76 + XC, info_lines[idx]); 
                     // --------------------------------------
                     print_text(3 + i, 1, padded_line, bg);
                 }
@@ -2126,23 +2163,23 @@ void draw_media_info() {
             
             // Scrollbar thumb logic
             int thumb_h = (visible_lines * visible_lines) / line_count; if (thumb_h < 1) thumb_h = 1;
-            int thumb_pos = max_scroll > 0 ? (info_scroll * (13 - thumb_h)) / max_scroll : 0;
-            for (int r = 4; r <= 16; r++) {
-                if (max_scroll > 0 && r - 4 >= thumb_pos && r - 4 < thumb_pos + thumb_h) set_char(r, 78, 219, bg);
-                else set_char(r, 78, 0xB0, 0x08);
+            int thumb_pos = max_scroll > 0 ? (info_scroll * (13 + XR - thumb_h)) / max_scroll : 0;
+            for (int r = 4; r <= 16+XR; r++) {
+                if (max_scroll > 0 && r - 4 >= thumb_pos && r - 4 < thumb_pos + thumb_h) set_char(r, 78+XC, 219, bg);
+                else set_char(r, 78+XC, 0xB0, 0x08);
             }
             
-            set_char(18, 0, 0xC3, bg); for(int i=1; i<79; i++) set_char(18, i, 0xC4, bg); set_char(18, 8, 0xC2, bg); set_char(18, 71, 0xC2, bg); set_char(18, 77, 0xC1, bg); set_char(18, 79, 0xB4, bg);
+            set_char(18+XR, 0, 0xC3, bg); for(int i=1; i<79+XC; i++) set_char(18+XR, i, 0xC4, bg); set_char(18+XR, 8, 0xC2, bg); set_char(18+XR, 71+XC, 0xC2, bg); set_char(18+XR, 77+XC, 0xC1, bg); set_char(18+XR, 79+XC, 0xB4, bg);
         }
 
         // Draw Back Button (Drawn AFTER the text so it cleanly overwrites that corner!)
         unsigned char btn_col = (current_hover == 1) ? hl : bg;
-        print_mapped_str(3, 70, "6 Back ", btn_col);
-        print_mapped_str(2, 69, "^", bg); // T
-        set_char(3, 69, 0xB3, bg); // │
-        set_char(4, 69, 0xC0, bg); // └
-        for(int i=70; i<=76; i++) set_char(4, i, 0xC4, bg); // ─
-        set_char(4, 77, 0xB4, bg); // ┤
+        print_mapped_str(3, 70+XC, "6 Back ", btn_col);
+        print_mapped_str(2, 69+XC, "^", bg); // T
+        set_char(3, 69+XC, 0xB3, bg); // │
+        set_char(4, 69+XC, 0xC0, bg); // └
+        for(int i=70+XC; i<=76+XC; i++) set_char(4, i, 0xC4, bg); // ─
+        set_char(4, 77+XC, 0xB4, bg); // ┤
     }
     
     last_hover = current_hover;
@@ -2172,33 +2209,33 @@ void draw_file_browser() {
     // 2. Build the Target Map for Hover Elements
     int current_hover = 0;
     if (setting_hover_effects) {
-        if (mouse_y == 1){
-            if(mouse_x >= 76 && mouse_x <= 78) current_hover = 1; // Top X
-            else if(mouse_x >=0 && mouse_x <=75) current_hover = 17; 
-            else if(mouse_x == 79) current_hover = 17; 
+        if (lay_y == 1){
+            if(lay_x >= 76 && lay_x <= 78) current_hover = 1; // Top X
+            else if(lay_x >=0 && lay_x <=75) current_hover = 17; 
+            else if(lay_x == 79) current_hover = 17; 
         } 
-        else if (mouse_y == 0 || mouse_y == 2 || mouse_y == 3 || mouse_y == 5 || mouse_y == 6 || mouse_y == 8 || mouse_y == 9 || mouse_y == 10 || mouse_y == 12 || mouse_y == 13 || mouse_y == 16 || mouse_y == 21 || mouse_y == 19 || mouse_y == 22 || mouse_y == 23 || mouse_y == 24) 
+        else if (lay_y == 0 || lay_y == 2 || lay_y == 3 || lay_y == 5 || lay_y == 6 || lay_y == 8 || lay_y == 9 || lay_y == 10 || lay_y == 12 || lay_y == 13 || lay_y == 16 || lay_y == 21 || lay_y == 19 || lay_y == 22 || lay_y == 23 || lay_y == 24) 
             current_hover = 17; 
 
-        else if (mouse_y == 20){
-            if (mouse_x >= 62 && mouse_x <= 66) current_hover = 2; // OK Button
-            else if (mouse_x <= 62 && mouse_x >= 0) current_hover = 17; // Hover on empty space to left of OK
-            else if (mouse_x >= 71 && mouse_x <= 76) current_hover = 3; //cancel Button
-            else if (mouse_x >= 77 && mouse_x <= 79) current_hover = 17;
-            else if (mouse_x >= 68 && mouse_x <= 70) current_hover = 17;
+        else if (lay_y == 20){
+            if (lay_x >= 62 && lay_x <= 66) current_hover = 2; // OK Button
+            else if (lay_x <= 62 && lay_x >= 0) current_hover = 17; // Hover on empty space to left of OK
+            else if (lay_x >= 71 && lay_x <= 76) current_hover = 3; //cancel Button
+            else if (lay_x >= 77 && lay_x <= 79) current_hover = 17;
+            else if (lay_x >= 68 && lay_x <= 70) current_hover = 17;
         }
-        else if (mouse_y == 7 ) {
-            if (mouse_x == 76) current_hover = 4; // Scroll Up
+        else if (lay_y == 7 ) {
+            if (lay_x == 76) current_hover = 4; // Scroll Up
             else current_hover = 17; 
         }
-        else if (mouse_y == 17 ) {
-            if (mouse_x == 76) current_hover = 5; // Scroll down
+        else if (lay_y == 17 ) {
+            if (lay_x == 76) current_hover = 5; // Scroll down
             else current_hover = 17; 
         }
-        else if (mouse_y == 4) {
-            if (mouse_x >= 3 && mouse_x <= 4) current_hover = 6; // Nav Prev
-            else if (mouse_x >= 8 && mouse_x <= 9) current_hover = 7; // Nav Next
-            else if (mouse_x == 13) current_hover = 8; // Nav Up
+        else if (lay_y == 4) {
+            if (lay_x >= 3 && lay_x <= 4) current_hover = 6; // Nav Prev
+            else if (lay_x >= 8 && lay_x <= 9) current_hover = 7; // Nav Next
+            else if (lay_x == 13) current_hover = 8; // Nav Up
             else current_hover = 17; 
         }
     }
@@ -2218,7 +2255,7 @@ void draw_file_browser() {
 
     unsigned char bg_color = get_bg_color(), hl_color = get_hl_color(), cr_color = get_cr_color(); 
     unsigned char dim_color = get_dim_color();
-    char sdisp[20], statdisp[70]; 
+    char sdisp[20], statdisp[300]; 
     int lsize, th, tsize, tpos; 
 
     // 4. The Heavy Paint: Draw the massive layout only when needed
@@ -2251,13 +2288,16 @@ void draw_file_browser() {
             "{***********_******************************************************************}"
         };
         
-        for (int r = 0; r < 25; r++) print_mapped_str(r, 0, fd[r], bg_color);
+        for (int r = 0; r < 25; r++) { // the list takes the extra rows, column 40 the extra columns
+            print_wide_str((r <= 15) ? r : r + XR, fd[r], 40, bg_color);
+            if (r == 15) for (int k = 1; k <= XR; k++) print_wide_str(15 + k, fd[15], 40, bg_color);
+        }
         
         // --- NEW SAVE AS TEXT ---
         if (browser_save_mode) {
-            print_text(23, 2, " Save As ", bg_color);
+            print_text(23+XR, 2, " Save As ", bg_color);
         } else {
-            print_text(23, 2, "Open File", bg_color);
+            print_text(23+XR, 2, "Open File", bg_color);
         }
         // ------------------------
 
@@ -2268,15 +2308,16 @@ void draw_file_browser() {
         // --- DYNAMIC ADDRESS BAR EDITING & SCROLLING ---
         int draw_addr_len = strlen(dialog_address_text);
         int addr_offset = 0;
-        char pdisp[45];
-        memset(pdisp, ' ', 41); pdisp[41] = '\0';
+        char pdisp[300];
+        int addr_w = 41 + XC;
+        memset(pdisp, ' ', addr_w); pdisp[addr_w] = '\0';
         
-        if (active_input_field != 3 && draw_addr_len > 41) {
-            strncpy(pdisp, dialog_address_text, 38);
-            pdisp[38] = '.'; pdisp[39] = '.'; pdisp[40] = '.';
+        if (active_input_field != 3 && draw_addr_len > addr_w) {
+            strncpy(pdisp, dialog_address_text, addr_w - 3);
+            for (int k = 1; k <= 3; k++) pdisp[addr_w - k] = '.';
         } else {
-            if (dialog_address_cursor > 38) addr_offset = dialog_address_cursor - 38;
-            for(int k=0; k<41 && (addr_offset + k) < draw_addr_len; k++) {
+            if (dialog_address_cursor > addr_w - 3) addr_offset = dialog_address_cursor - (addr_w - 3);
+            for(int k=0; k<addr_w && (addr_offset + k) < draw_addr_len; k++) {
                 pdisp[k] = dialog_address_text[addr_offset + k];
             }
         }
@@ -2284,7 +2325,7 @@ void draw_file_browser() {
         print_text(4, 18, pdisp, bg_color);
         if (active_input_field == 3) {
             int cx = 18 + dialog_address_cursor - addr_offset;
-            if (cx > 58) cx = 58;
+            if (cx > 58 + XC) cx = 58 + XC;
             set_char(4, cx, 221, bg_color); // Address cursor █
         }
         
@@ -2299,23 +2340,24 @@ void draw_file_browser() {
         // --- DYNAMIC FILE NAME EDITING & SCROLLING ---
         int draw_fn_len = strlen(dialog_file_name);
         int fn_offset = 0;
-        char idisp[45];
-        memset(idisp, ' ', 40); idisp[40] = '\0';
+        char idisp[300];
+        int fn_w = 40 + XC;
+        memset(idisp, ' ', fn_w); idisp[fn_w] = '\0';
         
-        if (active_input_field != 4 && draw_fn_len > 40) {
-            strncpy(idisp, dialog_file_name, 37);
-            idisp[37] = '.'; idisp[38] = '.'; idisp[39] = '.';
+        if (active_input_field != 4 && draw_fn_len > fn_w) {
+            strncpy(idisp, dialog_file_name, fn_w - 3);
+            for (int k = 1; k <= 3; k++) idisp[fn_w - k] = '.';
         } else {
-            if (dialog_filename_cursor > 38) fn_offset = dialog_filename_cursor - 38;
-            for(int k=0; k<40 && (fn_offset + k) < draw_fn_len; k++) {
+            if (dialog_filename_cursor > fn_w - 2) fn_offset = dialog_filename_cursor - (fn_w - 2);
+            for(int k=0; k<fn_w && (fn_offset + k) < draw_fn_len; k++) {
                 idisp[k] = dialog_file_name[fn_offset + k];
             }
         }
-        print_text(20, 18, idisp, bg_color);
+        print_text(20+XR, 18, idisp, bg_color);
         if (active_input_field == 4) {
             int cx = 18 + dialog_filename_cursor - fn_offset;
-            if (cx > 57) cx = 57;
-            set_char(20, cx, 221, bg_color); // File name cursor █
+            if (cx > 57 + XC) cx = 57 + XC;
+            set_char(20+XR, cx, 221, bg_color); // File name cursor █
         }
         
         if (strlen(browser_status_msg) > 0) {
@@ -2323,16 +2365,16 @@ void draw_file_browser() {
         } else {
             sprintf(statdisp, "Found %d items in directory.", file_count);
         }
-        while(strlen(statdisp) < 62) strcat(statdisp, " "); 
-        print_text(23, 14, statdisp, bg_color);
+        while(strlen(statdisp) < 62 + XC) strcat(statdisp, " "); 
+        print_text(23+XR, 14, statdisp, bg_color);
         
         // Scrollbar Track Background
-        lsize = file_count; th = 8; 
-        tsize = lsize > 9 ? (int)((8L * 9) / lsize) : th; if (tsize < 1) tsize = 1; 
-        tpos = lsize > 9 ? (int)((long)file_scroll * (8 - tsize) / (lsize - 9)) : 0;
+        lsize = file_count; th = 8 + XR; 
+        tsize = lsize > 9 + XR ? (int)((long)th * (9 + XR) / lsize) : th; if (tsize < 1) tsize = 1; 
+        tpos = lsize > 9 + XR ? (int)((long)file_scroll * (th - tsize) / (lsize - 9 - XR)) : 0;
         
         for (int i = 0; i < th; i++) {
-            set_char(9 + i, 76, (lsize <= 9 || (i >= tpos && i < tpos + tsize)) ? 219 : 0xB0, (lsize <= 9 || (i >= tpos && i < tpos + tsize)) ? bg_color : dim_color);
+            set_char(9 + i, 76+XC, (lsize <= 9 + XR || (i >= tpos && i < tpos + tsize)) ? 219 : 0xB0, (lsize <= 9 + XR || (i >= tpos && i < tpos + tsize)) ? bg_color : dim_color);
         }
     }
 
@@ -2349,21 +2391,21 @@ void draw_file_browser() {
     unsigned char up_col_n = (active_tab_element == 9) ? hl_color : bg_color;
 
     if(!is_paused){
-        if (full_redraw || current_hover == 1 || last_hover != 1 || active_tab_element == 10 || last_tab_elem == 10) print_text(1, 76, " X ", (current_hover == 1 || active_tab_element == 10) ? cr_color : bg_color);
-        if (full_redraw || current_hover == 2 || last_hover != 2 || active_tab_element == 5 || last_tab_elem == 5) print_text(20, 62, "  ok  ", (current_hover == 2 || active_tab_element == 5) ? hl_color : bg_color);
-        if (full_redraw || current_hover == 3 || last_hover != 3 || active_tab_element == 6 || last_tab_elem == 6) print_text(20, 71, "cancel", (current_hover == 3 || active_tab_element == 6) ? cr_color : bg_color);
-        if (full_redraw || current_hover == 4 || last_hover != 4) set_char(7, 76, decode_char('1'), (current_hover == 4) ? hl_color : bg_color);
-        if (full_redraw || current_hover == 5 || last_hover != 5) set_char(17, 76, decode_char('2'), (current_hover == 5) ? hl_color : bg_color);
+        if (full_redraw || current_hover == 1 || last_hover != 1 || active_tab_element == 10 || last_tab_elem == 10) print_text(1, 76+XC, " X ", (current_hover == 1 || active_tab_element == 10) ? cr_color : bg_color);
+        if (full_redraw || current_hover == 2 || last_hover != 2 || active_tab_element == 5 || last_tab_elem == 5) print_text(20+XR, 62+XC, "  ok  ", (current_hover == 2 || active_tab_element == 5) ? hl_color : bg_color);
+        if (full_redraw || current_hover == 3 || last_hover != 3 || active_tab_element == 6 || last_tab_elem == 6) print_text(20+XR, 71+XC, "cancel", (current_hover == 3 || active_tab_element == 6) ? cr_color : bg_color);
+        if (full_redraw || current_hover == 4 || last_hover != 4) set_char(7, 76+XC, decode_char('1'), (current_hover == 4) ? hl_color : bg_color);
+        if (full_redraw || current_hover == 5 || last_hover != 5) set_char(17+XR, 76+XC, decode_char('2'), (current_hover == 5) ? hl_color : bg_color);
         if (full_redraw || current_hover == 6 || last_hover != 6 || active_tab_element == 7 || last_tab_elem == 7) print_mapped_str(4, 3, "4*", (current_hover == 6) ? prev_col_h : prev_col_n);
         if (full_redraw || current_hover == 7 || last_hover != 7 || active_tab_element == 8 || last_tab_elem == 8) print_mapped_str(4, 8, "*5", (current_hover == 7) ? next_col_h : next_col_n);
         if (full_redraw || current_hover == 8 || last_hover != 8 || active_tab_element == 9 || last_tab_elem == 9) print_mapped_str(4, 13, "1", (current_hover == 8) ? up_col_h : up_col_n);
     }
     else if(is_paused){
-        if (full_redraw || current_hover == 1 || last_hover == 1 || active_tab_element == 10 || last_tab_elem == 10) print_text(1, 76, " X ", (current_hover == 1 || active_tab_element == 10) ? cr_color : bg_color);
-        if (full_redraw || current_hover == 2 || last_hover == 2 || active_tab_element == 5 || last_tab_elem == 5) print_text(20, 62, "  ok  ", (current_hover == 2 || active_tab_element == 5) ? hl_color : bg_color);
-        if (full_redraw || current_hover == 3 || last_hover == 3 || active_tab_element == 6 || last_tab_elem == 6) print_text(20, 71, "cancel", (current_hover == 3 || active_tab_element == 6) ? cr_color : bg_color);
-        if (full_redraw || current_hover == 4 || last_hover == 4) set_char(7, 76, decode_char('1'), (current_hover == 4) ? hl_color : bg_color);
-        if (full_redraw || current_hover == 5 || last_hover == 5) set_char(17, 76, decode_char('2'), (current_hover == 5) ? hl_color : bg_color);
+        if (full_redraw || current_hover == 1 || last_hover == 1 || active_tab_element == 10 || last_tab_elem == 10) print_text(1, 76+XC, " X ", (current_hover == 1 || active_tab_element == 10) ? cr_color : bg_color);
+        if (full_redraw || current_hover == 2 || last_hover == 2 || active_tab_element == 5 || last_tab_elem == 5) print_text(20+XR, 62+XC, "  ok  ", (current_hover == 2 || active_tab_element == 5) ? hl_color : bg_color);
+        if (full_redraw || current_hover == 3 || last_hover == 3 || active_tab_element == 6 || last_tab_elem == 6) print_text(20+XR, 71+XC, "cancel", (current_hover == 3 || active_tab_element == 6) ? cr_color : bg_color);
+        if (full_redraw || current_hover == 4 || last_hover == 4) set_char(7, 76+XC, decode_char('1'), (current_hover == 4) ? hl_color : bg_color);
+        if (full_redraw || current_hover == 5 || last_hover == 5) set_char(17+XR, 76+XC, decode_char('2'), (current_hover == 5) ? hl_color : bg_color);
         if (full_redraw || current_hover == 6 || last_hover == 6 || active_tab_element == 7 || last_tab_elem == 7) print_mapped_str(4, 3, "4*", (current_hover == 6) ? prev_col_h : prev_col_n);
         if (full_redraw || current_hover == 7 || last_hover == 7 || active_tab_element == 8 || last_tab_elem == 8) print_mapped_str(4, 8, "*5", (current_hover == 7) ? next_col_h : next_col_n);
         if (full_redraw || current_hover == 8 || last_hover == 8 || active_tab_element == 9 || last_tab_elem == 9) print_mapped_str(4, 13, "1", (current_hover == 8) ? up_col_h : up_col_n);
@@ -2383,10 +2425,10 @@ void draw_file_browser() {
             } 
         } 
         
-        print_text(4, 64, sdisp, bg_color);
+        print_text(4, 64+XC, sdisp, bg_color);
         if (active_input_field == 2) {
-            int cx = 64 + dialog_search_cursor;
-            if (cx > 75) cx = 75;
+            int cx = 64 + XC + dialog_search_cursor;
+            if (cx > 75 + XC) cx = 75 + XC;
             set_char(4, cx, 221, bg_color);  //search cursor
         }
     }
@@ -2394,17 +2436,18 @@ void draw_file_browser() {
     // 6. Paint: The File List!
     if (full_redraw) {
         lsize = file_count;
-        for (int i = 0; i < 9; i++) {
+        int name_w = 36 + XC; if (name_w > 255) name_w = 255;
+        for (int i = 0; i < 9 + XR; i++) {
             if (file_scroll + i < lsize) {
                 int idx = file_scroll + i; 
                 
                 unsigned char c_col = (idx == file_selected && active_tab_element == 3) ? hl_color : bg_color;
                 
-                char n_buf[45], s_buf[15], row_buf[80];
-                if (strlen(file_list[idx].name) > 36) { 
-                    strncpy(n_buf, file_list[idx].name, 33); n_buf[33] = '\0'; strcat(n_buf, "..."); 
+                char n_buf[300], s_buf[15], row_buf[340];
+                if (strlen(file_list[idx].name) > name_w) { 
+                    strncpy(n_buf, file_list[idx].name, name_w - 3); n_buf[name_w - 3] = '\0'; strcat(n_buf, "..."); 
                 } else { 
-                    strcpy(n_buf, file_list[idx].name); while(strlen(n_buf) < 36) strcat(n_buf, " "); 
+                    strcpy(n_buf, file_list[idx].name); while(strlen(n_buf) < name_w) strcat(n_buf, " "); 
                 }
                 
                 if (file_list[idx].is_dir) { 
@@ -2418,7 +2461,7 @@ void draw_file_browser() {
                 sprintf(row_buf, "%s \xB3 %s \xB3 %s", n_buf, type_str, s_buf); 
                 print_text(9 + i, 18, row_buf, c_col);
             } else {
-                print_text(9 + i, 18, "                                                         ", bg_color);
+                for (int c = 18; c <= 74+XC; c++) set_char(9 + i, c, ' ', bg_color);
             }
         }
     }
@@ -2445,94 +2488,94 @@ void draw_settings() {
     int current_hover = 0; 
     
     if (setting_hover_effects) {
-        if (mouse_y == 1 && mouse_x >= 77 && mouse_x <= 79) current_hover = 1; // Top X
-        else if (mouse_y == 3) {
-            if (mouse_x >= 17 && mouse_x <= 23) current_hover = 11; // Audio Tab
-            else if (mouse_x >= 25 && mouse_x <= 33) current_hover = 2; // Display Tab
-            else if (mouse_x >= 35 && mouse_x <= 44) current_hover = 3; // Graphics Tab
-            else if (mouse_x >= 46 && mouse_x <= 52) current_hover = 4; // Other Tab
-            else if (mouse_x >= 54 && mouse_x <= 61) current_hover = 12; // Visual Tab
-            else if (mouse_x >= 71 && mouse_x <= 78) current_hover = 5; // Back
+        if (lay_y == 1 && lay_x >= 77 && lay_x <= 79) current_hover = 1; // Top X
+        else if (lay_y == 3) {
+            if (lay_x >= 17 && lay_x <= 23) current_hover = 11; // Audio Tab
+            else if (lay_x >= 25 && lay_x <= 33) current_hover = 2; // Display Tab
+            else if (lay_x >= 35 && lay_x <= 44) current_hover = 3; // Graphics Tab
+            else if (lay_x >= 46 && lay_x <= 52) current_hover = 4; // Other Tab
+            else if (lay_x >= 54 && lay_x <= 61) current_hover = 12; // Visual Tab
+            else if (lay_x >= 71 && lay_x <= 78) current_hover = 5; // Back
         }
         else if (current_settings_tab == 1) { // Graphics
-            if (mouse_y == 7 && mouse_x >= 4 && mouse_x <= 10) current_hover = 6; 
-            else if (mouse_y == 8 && mouse_x >= 4 && mouse_x <= 10) current_hover = 7;
-            else if (mouse_y == 11 && mouse_x >= 2 && mouse_x <= 20) current_hover = 8;
-            else if (mouse_y == 14 && mouse_x >= 4 && mouse_x <= 25) current_hover = 9;
-            else if (mouse_y == 15 && mouse_x >= 4 && mouse_x <= 26) current_hover = 10;
-            else if (mouse_y == 18 && mouse_x >= 26 && mouse_x <= 77) current_hover = 18;
-            else if (mouse_y == 19 && mouse_x >= 26 && mouse_x <= 77) current_hover = 19;
-            else if (setting_color && mouse_y == 20 && mouse_x >= 26 && mouse_x <= 77) current_hover = 20;
-            else if (setting_color && mouse_y == 21 && mouse_x >= 26 && mouse_x <= 77) current_hover = 21;
+            if (lay_y == 7 && lay_x >= 4 && lay_x <= 10) current_hover = 6; 
+            else if (lay_y == 8 && lay_x >= 4 && lay_x <= 10) current_hover = 7;
+            else if (lay_y == 11 && lay_x >= 2 && lay_x <= 20) current_hover = 8;
+            else if (lay_y == 14 && lay_x >= 4 && lay_x <= 25) current_hover = 9;
+            else if (lay_y == 15 && lay_x >= 4 && lay_x <= 26) current_hover = 10;
+            else if (lay_y == 18 && lay_x >= 26 && lay_x <= 77) current_hover = 18;
+            else if (lay_y == 19 && lay_x >= 26 && lay_x <= 77) current_hover = 19;
+            else if (setting_color && lay_y == 20 && lay_x >= 26 && lay_x <= 77) current_hover = 20;
+            else if (setting_color && lay_y == 21 && lay_x >= 26 && lay_x <= 77) current_hover = 21;
         }
         else if (current_settings_tab == 3) { // Audio
-            if (mouse_y == 8) {
-                if (mouse_x >= 26 && mouse_x <= 42) current_hover = 300; 
-                else if (mouse_x >= 51 && mouse_x <= 68) current_hover = 301; 
-            } else if (mouse_y == 10) {
-                if (mouse_x >= 26 && mouse_x <= 39) current_hover = 302; 
-                else if (mouse_x >= 42 && mouse_x <= 48) current_hover = 303; 
-                else if (mouse_x >= 51 && mouse_x <= 57) current_hover = 304; 
-                else if (mouse_x >= 61 && mouse_x <= 66) current_hover = 305; 
-            } else if (mouse_y == 12) {
-                if (mouse_x >= 26 && mouse_x <= 40) current_hover = 306; 
-                else if (mouse_x >= 51 && mouse_x <= 65) current_hover = 307; 
-            } else if (mouse_y == 14) {
-                if (mouse_x >= 26 && mouse_x <= 38) current_hover = 308; 
-                else if (mouse_x >= 42 && mouse_x <= 49) current_hover = 309; 
-                else if (mouse_x >= 51 && mouse_x <= 65) current_hover = 310; 
-            } else if (mouse_y == 16) {
-                if (mouse_x >= 26 && mouse_x <= 31) current_hover = 311; 
-                else if (mouse_x >= 33 && mouse_x <= 40) current_hover = 312; 
-                else if (mouse_x >= 42 && mouse_x <= 47) current_hover = 313; 
-                else if (mouse_x >= 51 && mouse_x <= 56) current_hover = 314; 
-            } else if (mouse_y == 18) {
-                if (mouse_x >= 26 && mouse_x <= 36) current_hover = 315; 
-                else if (mouse_x >= 51 && mouse_x <= 62) current_hover = 316; 
-            } else if (mouse_y == 22) {
-                if (mouse_x >= 62 && mouse_x <= 76) current_hover = 317; 
+            if (lay_y == 8) {
+                if (lay_x >= 26 && lay_x <= 42) current_hover = 300; 
+                else if (lay_x >= 51 && lay_x <= 68) current_hover = 301; 
+            } else if (lay_y == 10) {
+                if (lay_x >= 26 && lay_x <= 39) current_hover = 302; 
+                else if (lay_x >= 42 && lay_x <= 48) current_hover = 303; 
+                else if (lay_x >= 51 && lay_x <= 57) current_hover = 304; 
+                else if (lay_x >= 61 && lay_x <= 66) current_hover = 305; 
+            } else if (lay_y == 12) {
+                if (lay_x >= 26 && lay_x <= 40) current_hover = 306; 
+                else if (lay_x >= 51 && lay_x <= 65) current_hover = 307; 
+            } else if (lay_y == 14) {
+                if (lay_x >= 26 && lay_x <= 38) current_hover = 308; 
+                else if (lay_x >= 42 && lay_x <= 49) current_hover = 309; 
+                else if (lay_x >= 51 && lay_x <= 65) current_hover = 310; 
+            } else if (lay_y == 16) {
+                if (lay_x >= 26 && lay_x <= 31) current_hover = 311; 
+                else if (lay_x >= 33 && lay_x <= 40) current_hover = 312; 
+                else if (lay_x >= 42 && lay_x <= 47) current_hover = 313; 
+                else if (lay_x >= 51 && lay_x <= 56) current_hover = 314; 
+            } else if (lay_y == 18) {
+                if (lay_x >= 26 && lay_x <= 36) current_hover = 315; 
+                else if (lay_x >= 51 && lay_x <= 62) current_hover = 316; 
+            } else if (lay_y == 22) {
+                if (lay_x >= 62 && lay_x <= 76) current_hover = 317; 
             }
         }
         else if (current_settings_tab == 4) { // Visualizer
-            if (mouse_y == 7) {
-                if (mouse_x >= 4 && mouse_x <= 13) current_hover = 400; 
-                else if (mouse_x >= 32 && mouse_x <= 39) current_hover = 401; 
-                else if (mouse_x >= 41 && mouse_x <= 50) current_hover = 402; 
-                else if (mouse_x >= 52 && mouse_x <= 59) current_hover = 403; 
-            } else if (mouse_y == 8) {
-                if (mouse_x >= 17 && mouse_x <= 19) current_hover = 404; 
-                else if (mouse_x >= 23 && mouse_x <= 25) current_hover = 405; 
-                else if (mouse_x >= 40 && mouse_x <= 42) current_hover = 406; 
-                else if (mouse_x >= 46 && mouse_x <= 48) current_hover = 407; 
-                else if (mouse_x >= 63 && mouse_x <= 65) current_hover = 408; 
-                else if (mouse_x >= 69 && mouse_x <= 71) current_hover = 409; 
-            } else if (mouse_y == 11) {
-                if (mouse_x >= 4 && mouse_x <= 13) current_hover = 410; 
-                else if (mouse_x >= 32 && mouse_x <= 39) current_hover = 411; 
-                else if (mouse_x >= 41 && mouse_x <= 50) current_hover = 412; 
-                else if (mouse_x >= 52 && mouse_x <= 59) current_hover = 413; 
-            } else if (mouse_y == 12) {
-                if (mouse_x >= 17 && mouse_x <= 19) current_hover = 414; 
-                else if (mouse_x >= 23 && mouse_x <= 25) current_hover = 415; 
-                else if (mouse_x >= 40 && mouse_x <= 42) current_hover = 416; 
-                else if (mouse_x >= 46 && mouse_x <= 48) current_hover = 417; 
-                else if (mouse_x >= 63 && mouse_x <= 65) current_hover = 418; 
-                else if (mouse_x >= 69 && mouse_x <= 71) current_hover = 419; 
-            } else if (mouse_y == 13) {
-                if (mouse_x >= 17 && mouse_x <= 25) current_hover = 420; 
-                else if (mouse_x >= 27 && mouse_x <= 36) current_hover = 421; 
-            } else if (mouse_y == 16) {
-                if (mouse_x >= 17 && mouse_x <= 24) current_hover = 422; 
-                else if (mouse_x >= 26 && mouse_x <= 34) current_hover = 423; 
-                else if (mouse_x >= 36 && mouse_x <= 45) current_hover = 424; 
-                else if (mouse_x >= 61 && mouse_x <= 67) current_hover = 425; 
-                else if (mouse_x >= 69 && mouse_x <= 75) current_hover = 426; 
-            } else if (mouse_y == 18) {
-                if (mouse_x >= 18 && mouse_x <= 29) current_hover = 427; 
-                else if (mouse_x >= 31 && mouse_x <= 40) current_hover = 428; 
-                else if (mouse_x >= 42 && mouse_x <= 51) current_hover = 429; 
-            } else if (mouse_y == 22) {
-                if (mouse_x >= 62 && mouse_x <= 76) current_hover = 430; 
+            if (lay_y == 7) {
+                if (lay_x >= 4 && lay_x <= 13) current_hover = 400; 
+                else if (lay_x >= 32 && lay_x <= 39) current_hover = 401; 
+                else if (lay_x >= 41 && lay_x <= 50) current_hover = 402; 
+                else if (lay_x >= 52 && lay_x <= 59) current_hover = 403; 
+            } else if (lay_y == 8) {
+                if (lay_x >= 17 && lay_x <= 19) current_hover = 404; 
+                else if (lay_x >= 23 && lay_x <= 25) current_hover = 405; 
+                else if (lay_x >= 40 && lay_x <= 42) current_hover = 406; 
+                else if (lay_x >= 46 && lay_x <= 48) current_hover = 407; 
+                else if (lay_x >= 63 && lay_x <= 65) current_hover = 408; 
+                else if (lay_x >= 69 && lay_x <= 71) current_hover = 409; 
+            } else if (lay_y == 11) {
+                if (lay_x >= 4 && lay_x <= 13) current_hover = 410; 
+                else if (lay_x >= 32 && lay_x <= 39) current_hover = 411; 
+                else if (lay_x >= 41 && lay_x <= 50) current_hover = 412; 
+                else if (lay_x >= 52 && lay_x <= 59) current_hover = 413; 
+            } else if (lay_y == 12) {
+                if (lay_x >= 17 && lay_x <= 19) current_hover = 414; 
+                else if (lay_x >= 23 && lay_x <= 25) current_hover = 415; 
+                else if (lay_x >= 40 && lay_x <= 42) current_hover = 416; 
+                else if (lay_x >= 46 && lay_x <= 48) current_hover = 417; 
+                else if (lay_x >= 63 && lay_x <= 65) current_hover = 418; 
+                else if (lay_x >= 69 && lay_x <= 71) current_hover = 419; 
+            } else if (lay_y == 13) {
+                if (lay_x >= 17 && lay_x <= 25) current_hover = 420; 
+                else if (lay_x >= 27 && lay_x <= 36) current_hover = 421; 
+            } else if (lay_y == 16) {
+                if (lay_x >= 17 && lay_x <= 24) current_hover = 422; 
+                else if (lay_x >= 26 && lay_x <= 34) current_hover = 423; 
+                else if (lay_x >= 36 && lay_x <= 45) current_hover = 424; 
+                else if (lay_x >= 61 && lay_x <= 67) current_hover = 425; 
+                else if (lay_x >= 69 && lay_x <= 75) current_hover = 426; 
+            } else if (lay_y == 18) {
+                if (lay_x >= 18 && lay_x <= 29) current_hover = 427; 
+                else if (lay_x >= 31 && lay_x <= 40) current_hover = 428; 
+                else if (lay_x >= 42 && lay_x <= 51) current_hover = 429; 
+            } else if (lay_y == 22) {
+                if (lay_x >= 62 && lay_x <= 76) current_hover = 430; 
             }
         }
     }
@@ -2556,37 +2599,37 @@ void draw_settings() {
     char rb = setting_ansi_mode == 1 ? '\x07' : '*';
 
     if (full_redraw) {
-        for (int y = 2; y <= 24; y++) {
-            print_str(y, 0, "                                                                                ", bg);
+        for (int y = 2; y <= 24+XR; y++) {
+            for (int c = 0; c < 80+XC; c++) set_char(y, c, ' ', bg);
         }
         
-        print_mapped_str(0, 0, "[******^*******^********^**************************************************^***]", bg); 
-        print_mapped_str(1, 0, "| File | Audio | Visual |                                                  | X |", bg); 
-        print_mapped_str(2, 0, "@******_***^***_^*******+*********^**********^*******^********^********^***_***$", bg); 
-        print_mapped_str(3, 0, "| Settings |    | Audio | Display | Graphics | Other | Visual |        |6 Back |", bg);
+        print_wide_str(0, "[******^*******^********^**************************************************^***]", 66, bg); 
+        print_wide_str(1, "| File | Audio | Visual |                                                  | X |", 66, bg); 
+        print_wide_str(2, "@******_***^***_^*******+*********^**********^*******^********^********^***_***$", 66, bg); 
+        print_wide_str(3, "| Settings |    | Audio | Display | Graphics | Other | Visual |        |6 Back |", 66, bg);
         
-        for (int y = 5; y <= 23; y++) { 
+        for (int y = 5; y <= 23+XR; y++) { 
             set_char(y, 0, decode_char('|'), bg); 
-            set_char(y, 79, decode_char('|'), bg); 
+            set_char(y, 79+XC, decode_char('|'), bg); 
         } 
-        print_mapped_str(24, 0, "{******************************************************************************}", bg);
+        print_wide_str(24+XR, "{******************************************************************************}", 66, bg);
     }
 
     // --- PILLAR 5: GROUPED REDRAW FOR TOP TABS (IDs 1 to 12) ---
     if (full_redraw || (current_hover >= 1 && current_hover <= 12) || (last_hover >= 1 && last_hover <= 12) || active_tab_element != last_tab_elem) {
-        print_str(1, 76, " X ", (current_hover == 1) ? cr : bg);
+        print_str(1, 76+XC, " X ", (current_hover == 1) ? cr : bg);
         print_str(3, 17, " Audio ", (current_hover == 11 || current_settings_tab == 3) ? hl : bg); 
         print_str(3, 25, " Display ", (current_hover == 2 || active_tab_element == 40 || current_settings_tab == 0) ? hl : bg); 
         print_str(3, 35, " Graphics ", (current_hover == 3 || active_tab_element == 41 || current_settings_tab == 1) ? hl : bg); 
         print_str(3, 46, " Other ", (current_hover == 4 || active_tab_element == 42 || current_settings_tab == 2) ? hl : bg); 
         print_str(3, 54, " Visual ", (current_hover == 12 || current_settings_tab == 4) ? hl : bg);
-        print_mapped_str(3, 72, "6 Back ", (current_hover == 5 || active_tab_element == 43) ? cr : bg);
+        print_mapped_str(3, 72+XC, "6 Back ", (current_hover == 5 || active_tab_element == 43) ? cr : bg);
     }
 
     if (current_settings_tab == 0) { //display setting
         if (full_redraw) {
-            print_mapped_str(4, 0, "@**********_****_*******}         {**********_*******_********_********_*******$", bg); 
-            print_str(6, 2, "Mode: 80x25 (More settings available later)", bg);
+            print_wide_str(4, "@**********_****_*******}         {**********_*******_********_********_*******$", 66, bg); 
+            sprintf(buf, "Mode: %dx%d (More settings available later)", SCREEN_COLS, SCREEN_ROWS); print_str(6, 2, buf, bg);
         }
     }
     else if (current_settings_tab == 1) { //graphics setting
@@ -2594,7 +2637,7 @@ void draw_settings() {
         int disp_fg = setting_color ? setting_fg_color : ((disp_bg == 7) ? 0 : 7);
 
         if (full_redraw) {
-            print_mapped_str(4, 0, "@**********_****_*******_*********}          {*******_********_********_*******$", bg);
+            print_wide_str(4, "@**********_****_*******_*********}          {*******_********_********_*******$", 66, bg);
             print_str(6, 2, "Hover Effects:", bg); 
             print_str(13, 2, "Ansi vs Unicode compatibility Mode:", bg); 
             print_str(17, 2, "Theme Settings:", bg); 
@@ -2620,12 +2663,12 @@ void draw_settings() {
             unsigned char ansi1_c = (current_hover == 10) ? hl : bg;
             sprintf(buf, "(%c) Extended Ascii Mode", setting_ansi_mode == 1 ? rb : ' '); print_str(15, 4, buf, ansi1_c);
             
-            print_theme_line(18, "Background Color(BG)", disp_bg, setting_color, bg, hl, mouse_x, mouse_y, setting_hover_effects); 
-            print_theme_line(19, "Foreground Color(FG)", disp_fg, setting_color, bg, hl, mouse_x, mouse_y, setting_hover_effects);
+            print_theme_line(18, "Background Color(BG)", disp_bg, setting_color, bg, hl, lay_x, lay_y, setting_hover_effects); 
+            print_theme_line(19, "Foreground Color(FG)", disp_fg, setting_color, bg, hl, lay_x, lay_y, setting_hover_effects);
             
             if (setting_color) { 
-                print_theme_line(20, "Selection  Color(BG)", setting_sel_color, 1, bg, hl, mouse_x, mouse_y, setting_hover_effects); 
-                print_theme_line(21, "Critical   Color(BG)", setting_crit_color, 1, bg, hl, mouse_x, mouse_y, setting_hover_effects); 
+                print_theme_line(20, "Selection  Color(BG)", setting_sel_color, 1, bg, hl, lay_x, lay_y, setting_hover_effects); 
+                print_theme_line(21, "Critical   Color(BG)", setting_crit_color, 1, bg, hl, lay_x, lay_y, setting_hover_effects); 
             } else if (last_color == 1 && setting_color == 0) {
                 print_str(20, 2, "                                                                          ", bg);
                 print_str(21, 2, "                                                                          ", bg);
@@ -2634,14 +2677,14 @@ void draw_settings() {
     } 
     else if (current_settings_tab == 2) { //other settings
         if (full_redraw) {
-            print_mapped_str(4, 0, "@**********_****_*******_*********_**********}       {********_********_*******$", bg);
+            print_wide_str(4, "@**********_****_*******_*********_**********}       {********_********_*******$", 66, bg);
             print_str(6, 2, "System:", bg); 
             sprintf(buf, "Mouse Support: %s [%c] (Auto-detected)", use_mouse ? "ON " : "OFF", use_mouse ? cb : ' '); print_str(8, 2, buf, bg);
         }
     } 
     else if (current_settings_tab == 3) { //audio settings
         if (full_redraw) {
-            print_mapped_str(4, 0, "@**********_****}       {*********_**********_*******_********_********_*******$", bg);
+            print_wide_str(4, "@**********_****}       {*********_**********_*******_********_********_*******$", 66, bg);
             print_str(6, 2, "Audio Hardware Engine & Processing:", bg); 
             
             print_str(8, 4, "Output Device       -", bg);
@@ -2652,7 +2695,7 @@ void draw_settings() {
             print_str(18, 4, "486 Transcode Cache -", bg);
             
             // Hardware Detection Status Bar
-            print_mapped_str(20, 1, "******************************************************************************", get_dim_color());
+            for (int c = 1; c < 79+XC; c++) set_char(20+XR, c, decode_char('*'), get_dim_color());
             char hw_buf[80];
 
             if (settings_saved_flag) {
@@ -2666,7 +2709,7 @@ void draw_settings() {
             }
             while(strlen(hw_buf) < 55) strcat(hw_buf, " ");
 
-            print_str(22, 2, hw_buf, get_accent_color());
+            print_str(22+XR, 2, hw_buf, get_accent_color());
         }
         //hover logic
         if (full_redraw || (current_hover >= 300 && current_hover <= 317) || (last_hover >= 300 && last_hover <= 317) || browser_needs_redraw) {
@@ -2717,16 +2760,16 @@ void draw_settings() {
             print_str(18, 51, buf, (current_hover == 316) ? hl : bg);
 
             unsigned char btn_col = (current_hover == 317) ? cr : bg;
-            print_mapped_str(21, 61, "[***************]", bg);
-            print_mapped_str(22, 61, "|", bg);
-            print_mapped_str(22, 62, "  Save Config  ", btn_col);
-            print_mapped_str(22, 77, "|", bg);
-            print_mapped_str(23, 61, "{***************}", bg);
+            print_mapped_str(21+XR, 61+XC, "[***************]", bg);
+            print_mapped_str(22+XR, 61+XC, "|", bg);
+            print_mapped_str(22+XR, 62+XC, "  Save Config  ", btn_col);
+            print_mapped_str(22+XR, 77+XC, "|", bg);
+            print_mapped_str(23+XR, 61+XC, "{***************}", bg);
         }
     }
     else if (current_settings_tab == 4) { //visualizer settings
         if (full_redraw) {
-            print_mapped_str(4, 0, "@**********_****_*******_*********_**********_*******}        {********_*******$", bg);
+            print_wide_str(4, "@**********_****_*******_*********_**********_*******}        {********_*******$", 66, bg);
             print_str(6, 2, "Vu Meter:", bg); 
             print_str(10, 2, "Frequency Bars:", bg);
             print_str(15, 2, "Debug Info:", bg);
@@ -2741,12 +2784,12 @@ void draw_settings() {
             print_str(16, 4, "Update Rate:", bg); print_str(16, 47, "Detail Level:", bg);
             print_str(18, 2, "Global FPS Cap:", bg);
 
-            print_mapped_str(20, 1, "******************************************************************************", get_dim_color());
+            for (int c = 1; c < 79+XC; c++) set_char(20+XR, c, decode_char('*'), get_dim_color());
             char hw_buf[80];
             if (settings_saved_flag) sprintf(hw_buf, " Saved, changes will apply instantly");
             else sprintf(hw_buf, " Visualizer rendering engine settings");
             while(strlen(hw_buf) < 55) strcat(hw_buf, " ");
-            print_str(22, 2, hw_buf, get_accent_color());
+            print_str(22+XR, 2, hw_buf, get_accent_color());
         }
 
         // GROUPED REDRAW FOR VISUAL TAB (Hover IDs 400 - 430)
@@ -2806,11 +2849,11 @@ void draw_settings() {
             sprintf(buf, "15 FPS (%c)", vis_fps_cap == 2 ? rb : ' '); print_str(18, 42, buf, (current_hover == 429) ? hl : bg);
 
             unsigned char btn_col = (current_hover == 430) ? cr : bg;
-            print_mapped_str(21, 61, "[***************]", bg);
-            print_mapped_str(22, 61, "|", bg);
-            print_mapped_str(22, 62, "  Save Config  ", btn_col);
-            print_mapped_str(22, 77, "|", bg);
-            print_mapped_str(23, 61, "{***************}", bg);
+            print_mapped_str(21+XR, 61+XC, "[***************]", bg);
+            print_mapped_str(22+XR, 61+XC, "|", bg);
+            print_mapped_str(22+XR, 62+XC, "  Save Config  ", btn_col);
+            print_mapped_str(22+XR, 77+XC, "|", bg);
+            print_mapped_str(23+XR, 61+XC, "{***************}", bg);
         }
     }
 
@@ -3114,9 +3157,9 @@ void load_song(const char* filepath) {
             }
             if (has_mouse) hide_mouse(); 
             if (file_is_native_wav) {
-                print_fmt(17, 6, get_accent_color(), "[ 486 OPTIMIZATION: Downsampling WAV to WAV (1/%d Quality) ]", active_divisor); 
+                print_fmt(17+XR, 6, get_accent_color(), "[ 486 OPTIMIZATION: Downsampling WAV to WAV (1/%d Quality) ]", active_divisor); 
             } else {
-                print_fmt(17, 6, get_accent_color(), "[ 486 OPTIMIZATION: Transcoding MP3 to WAV (1/%d Quality) ]", active_divisor); 
+                print_fmt(17+XR, 6, get_accent_color(), "[ 486 OPTIMIZATION: Transcoding MP3 to WAV (1/%d Quality) ]", active_divisor); 
             }
             if (has_mouse) show_mouse();
             
@@ -3198,14 +3241,14 @@ void load_song(const char* filepath) {
                     if (percent < 0) percent = 0; if (percent > 100) percent = 100;
                     if (percent != last_drawn_percent) {
                         if (has_mouse) hide_mouse();
-                        print_fmt(17, 65, get_accent_color(), "%3d%%", percent);
+                        print_fmt(17+XR, 65, get_accent_color(), "%3d%%", percent);
                         if (has_mouse) show_mouse();
                         refresh_screen(); last_drawn_percent = percent;
                     }
                     // ---------------------------
                 }
                 
-                if (has_mouse) hide_mouse(); print_text(17, 65, "Done", get_accent_color()); if (has_mouse) show_mouse();
+                if (has_mouse) hide_mouse(); print_text(17+XR, 65, "Done", get_accent_color()); if (has_mouse) show_mouse();
                 
                 if (disk_full) { fclose(wav_file); remove("486_temp.wav"); active_divisor++; continue; }
                 rewind(wav_file); write_wav_header(wav_file, target_sample_rate, target_channels, active_bitdepth, total_wav_bytes);
@@ -3236,7 +3279,7 @@ void load_song(const char* filepath) {
     } else {
         if (global_is_486 && file_is_native_wav) {
             if (has_mouse) hide_mouse(); 
-            print_fmt(17, 6, get_accent_color(), "[ 486 OPTIMIZATION: File is already WAV. Bypassing transcoder! ]"); 
+            print_fmt(17+XR, 6, get_accent_color(), "[ 486 OPTIMIZATION: File is already WAV. Bypassing transcoder! ]"); 
             if (has_mouse) show_mouse();
             refresh_screen();
             delay(800); // Give the user a moment to see the confirmation!
@@ -3265,8 +3308,8 @@ void load_song(const char* filepath) {
     has_id3 = 0; memset(id3_title, 0, 31); memset(id3_artist, 0, 31); 
     
     if (has_mouse) hide_mouse();
-    print_text(16, 6, "                                                  ", get_bg_color()); 
-    print_text(17, 6, "                                                                ", get_bg_color()); 
+    print_text(16+XR, 6, "                                                  ", get_bg_color()); 
+    print_text(17+XR, 6, "                                                                ", get_bg_color()); 
     
     has_active_file = 1; // Must be set BEFORE init so ID3 parsing triggers
     
@@ -3527,27 +3570,28 @@ void update_ui(int current_sec, int total_sec) {
         int status_again = (last_sec == -1);
         // Progress Bar
         if (current_sec != last_sec || total_sec != last_tot) {
-            int mouse_in_prog = (has_mouse && mouse_y == 19);
+            int mouse_in_prog = (has_mouse && mouse_y == 19+XR);
             if (mouse_in_prog) hide_mouse();
-            print_fmt(19, 2, bg, "%02d:%02d", current_sec / 60, current_sec % 60);
-            print_fmt(19, 73, bg, "%02d:%02d", total_sec / 60, total_sec % 60);
+            print_fmt(19+XR, 2, bg, "%02d:%02d", current_sec / 60, current_sec % 60);
+            print_fmt(19+XR, 73+XC, bg, "%02d:%02d", total_sec / 60, total_sec % 60);
             
-            int fill_width = (total_sec > 0) ? (current_sec * 62) / total_sec : 0;
-            if (fill_width > 62) fill_width = 62; if (fill_width < 0) fill_width = 0;
-            for (int i = 0; i < 62; i++) {
+            int bar_w = 62 + XC;
+            int fill_width = (total_sec > 0) ? (current_sec * bar_w) / total_sec : 0;
+            if (fill_width > bar_w) fill_width = bar_w; if (fill_width < 0) fill_width = 0;
+            for (int i = 0; i < bar_w; i++) {
                 if (i < fill_width) {
                     // Solid filled portion (Cyan in Color Mode, Standard Accent in Monochrome)
                     unsigned char fill_col = setting_color ? 0x3B : ac;
-                    set_char(19, 9 + i, 0xDB, fill_col);
+                    set_char(19+XR, 9 + i, 0xDB, fill_col);
                 }
                 else if (i == fill_width) {
                     // The glowing leading edge!
                     unsigned char glow_col = setting_color ? ((bg & 0xF0) | 3) : dim; 
-                    set_char(19, 9 + i, 177, glow_col); 
+                    set_char(19+XR, 9 + i, 177, glow_col); 
                 }
                 else {
                     // Empty track
-                    set_char(19, 9 + i, 176, dim); 
+                    set_char(19+XR, 9 + i, 176, dim); 
                 }
             }
             if (mouse_in_prog) show_mouse();
@@ -3557,22 +3601,22 @@ void update_ui(int current_sec, int total_sec) {
         int current_hover = 0; //Clean Slate Default!
 
         if (setting_hover_effects && active_menu == 0) { 
-            if (mouse_y == 1) {
-                if (mouse_x >= 1 && mouse_x <= 6) current_hover = 2; // File
-                else if (mouse_x >= 8 && mouse_x <= 14) current_hover = 3; // Audio
-                else if (mouse_x >= 16 && mouse_x <= 23) current_hover = 4; // Visual
-                else if (mouse_x >= 76 && mouse_x <= 78) current_hover = 1; // X
+            if (lay_y == 1) {
+                if (lay_x >= 1 && lay_x <= 6) current_hover = 2; // File
+                else if (lay_x >= 8 && lay_x <= 14) current_hover = 3; // Audio
+                else if (lay_x >= 16 && lay_x <= 23) current_hover = 4; // Visual
+                else if (lay_x >= 76 && lay_x <= 78) current_hover = 1; // X
             } 
-            else if (mouse_y == 22) { 
-                if (mouse_x >= 3 && mouse_x <= 5) current_hover = 5; // Playlist
-                else if (mouse_x >= 9 && mouse_x <= 11) current_hover = 6; // Settings
-                else if (mouse_x >= 21 && mouse_x <= 23) current_hover = 7; // Stop
-                else if (mouse_x >= 27 && mouse_x <= 31) current_hover = 8; // Rewind
-                else if (mouse_x >= 35 && mouse_x <= 43) current_hover = 9; // Play/Pause
-                else if (mouse_x >= 46 && mouse_x <= 52) current_hover = 10; // Fwd
-                else if (mouse_x >= 54 && mouse_x <= 58) current_hover = 11; // Loop
-                else if (mouse_x >= 68 && mouse_x <= 70) current_hover = 12; // Vol -
-                else if (mouse_x >= 74 && mouse_x <= 76) current_hover = 13; // Vol +
+            else if (lay_y == 22) { 
+                if (lay_x >= 3 && lay_x <= 5) current_hover = 5; // Playlist
+                else if (lay_x >= 9 && lay_x <= 11) current_hover = 6; // Settings
+                else if (lay_x >= 21 && lay_x <= 23) current_hover = 7; // Stop
+                else if (lay_x >= 27 && lay_x <= 31) current_hover = 8; // Rewind
+                else if (lay_x >= 35 && lay_x <= 43) current_hover = 9; // Play/Pause
+                else if (lay_x >= 46 && lay_x <= 52) current_hover = 10; // Fwd
+                else if (lay_x >= 54 && lay_x <= 58) current_hover = 11; // Loop
+                else if (lay_x >= 68 && lay_x <= 70) current_hover = 12; // Vol -
+                else if (lay_x >= 74 && lay_x <= 76) current_hover = 13; // Vol +
             }
         }
 
@@ -3583,9 +3627,9 @@ void update_ui(int current_sec, int total_sec) {
                 static char shown[80] = "";
                 char now[80]; comp_status(now);
                 if (strcmp(now, shown) != 0 || (now[0] && status_again)) {
-                    if (has_mouse && mouse_y == 17) hide_mouse();
-                    print_fmt(17, 2, ac, "%-74s", now);
-                    if (has_mouse && mouse_y == 17) show_mouse();
+                    if (has_mouse && mouse_y == 17+XR) hide_mouse();
+                    print_fmt(17+XR, 2, ac, "%-74s", now);
+                    if (has_mouse && mouse_y == 17+XR) show_mouse();
                     strcpy(shown, now);
                 }
             }
@@ -3601,8 +3645,8 @@ void update_ui(int current_sec, int total_sec) {
 
             // --- PILLAR 5: GROUPED REDRAW FOR TOP MENU (IDs 1 to 4) ---
             if (redraw_all || (current_hover >= 1 && current_hover <= 4) || (last_hover >= 1 && last_hover <= 4)) {
-                print_text(1, 75, "\xB3", bg); // UI Separator
-                print_text(1, 76, " X ", (current_hover == 1) ? get_cr_color() : bg);
+                print_text(1, 75+XC, "\xB3", bg); // UI Separator
+                print_text(1, 76+XC, " X ", (current_hover == 1) ? get_cr_color() : bg);
                 print_text(1, 1, " File ", (current_hover == 2 || active_menu == 1) ? get_hl_color() : bg);
                 print_text(1, 8, " Audio ", (current_hover == 3 || active_menu == 2) ? get_hl_color() : bg);
                 print_text(1, 16, " Visual ", (current_hover == 4 || active_menu == 3) ? get_hl_color() : bg);
@@ -3614,8 +3658,8 @@ void update_ui(int current_sec, int total_sec) {
                 
                 draw_player_btn(2, 5, " \xF0 ", bg, (current_hover == 5) ? get_hl_color() : bg);
                 draw_player_btn(8, 5, " \x0F ", bg, (current_hover == 6) ? get_hl_color() : bg);
-                draw_player_btn(20, 5, " \xFE ", bg, (current_hover == 7) ? get_cr_color() : bg);
-                draw_player_btn(26, 7, " \x11\x11\x7C ", bg, (current_hover == 8) ? get_hl_color() : bg);
+                draw_player_btn(20+XC/2, 5, " \xFE ", bg, (current_hover == 7) ? get_cr_color() : bg);
+                draw_player_btn(26+XC/2, 7, " \x11\x11\x7C ", bg, (current_hover == 8) ? get_hl_color() : bg);
                 
                 // Play/Pause Button (Evaluates pause state natively!)
                 unsigned char pp_icon_col;
@@ -3627,24 +3671,24 @@ void update_ui(int current_sec, int total_sec) {
                     pp_icon_col = ac; 
                 }
                 
-                if (!setting_ansi_mode) draw_player_btn(34, 11, " |> / || ", bg, pp_icon_col);
-                else draw_player_btn(34, 11, "  \x10 / || ", bg, pp_icon_col);
+                if (!setting_ansi_mode) draw_player_btn(34+XC/2, 11, " |> / || ", bg, pp_icon_col);
+                else draw_player_btn(34+XC/2, 11, "  \x10 / || ", bg, pp_icon_col);
                 
-                draw_player_btn(46, 7, " \x7C\x10\x10 ", bg, (current_hover == 10) ? get_hl_color() : bg);
+                draw_player_btn(46+XC/2, 7, " \x7C\x10\x10 ", bg, (current_hover == 10) ? get_hl_color() : bg);
                 
                 // Loop Button (Evaluates loop state natively!)
                 unsigned char loop_icon_col = (current_hover == 11) ? get_hl_color() : (is_looping ? ac : dim);
-                draw_player_btn(54, 5, " \xEC ", bg, loop_icon_col);
+                draw_player_btn(54+XC/2, 5, " \xEC ", bg, loop_icon_col);
                 
                 // Volume Controls (Evaluates volume natively!)
                 char vol_buf[16];
                 if (master_volume == 100) sprintf(vol_buf, "FF%%");
                 else sprintf(vol_buf, "%2d%%", master_volume);
                 
-                draw_player_btn2(67, 11, vol_buf, bg, 7);
-                print_text(22, 68, " - ", (current_hover == 12) ? get_hl_color() : bg);
-                print_text(22, 71, vol_buf, bg);
-                print_text(22, 74, " + ", (current_hover == 13) ? get_hl_color() : bg);
+                draw_player_btn2(67+XC, 11, vol_buf, bg, 7);
+                print_text(22+XR, 68+XC, " - ", (current_hover == 12) ? get_hl_color() : bg);
+                print_text(22+XR, 71+XC, vol_buf, bg);
+                print_text(22+XR, 74+XC, " + ", (current_hover == 13) ? get_hl_color() : bg);
             }
 
             if (has_mouse) show_mouse();
@@ -4467,14 +4511,14 @@ int main(int argc, char* argv[]) {
                         else if (ext == 83) { if (active_input_field == 2 && dialog_search_cursor < (int)strlen(dialog_search_text)) { int len = (int)strlen(dialog_search_text); memmove(&dialog_search_text[dialog_search_cursor], &dialog_search_text[dialog_search_cursor + 1], len - dialog_search_cursor); filter_browser_files(); } else if (active_input_field == 3 && dialog_address_cursor < (int)strlen(dialog_address_text)) { int len = (int)strlen(dialog_address_text); memmove(&dialog_address_text[dialog_address_cursor], &dialog_address_text[dialog_address_cursor + 1], len - dialog_address_cursor); browser_needs_redraw = 1; } else if (active_input_field == 4 && dialog_filename_cursor < (int)strlen(dialog_file_name)) { int len = (int)strlen(dialog_file_name); memmove(&dialog_file_name[dialog_filename_cursor], &dialog_file_name[dialog_filename_cursor + 1], len - dialog_filename_cursor); browser_needs_redraw = 1; } }
                     } else if (active_tab_element == 3) {
                         if (ext == 72) { if (file_selected > 0) { file_selected--; if (file_selected < file_scroll) file_scroll = file_selected; if (!file_list[file_selected].is_dir) { strcpy(dialog_file_name, file_list[file_selected].name); dialog_filename_cursor = strlen(dialog_file_name); } browser_needs_redraw = 1; } }
-                        else if (ext == 80) { if (file_selected < file_count - 1) { file_selected++; if (file_selected >= file_scroll + 9) file_scroll = file_selected - 8; if (!file_list[file_selected].is_dir) { strcpy(dialog_file_name, file_list[file_selected].name); dialog_filename_cursor = strlen(dialog_file_name); } browser_needs_redraw = 1; } }
+                        else if (ext == 80) { if (file_selected < file_count - 1) { file_selected++; if (file_selected >= file_scroll + 9 + XR) file_scroll = file_selected - 8 - XR; if (!file_list[file_selected].is_dir) { strcpy(dialog_file_name, file_list[file_selected].name); dialog_filename_cursor = strlen(dialog_file_name); } browser_needs_redraw = 1; } }
                         c = 0;
                     } else c = 0;
                 }
                 else if (ui_view == 3) { 
                     if (ext == 72) { if (queue_selected == -1 && queue_count > 0) { queue_selected = queue_scroll; } else if (queue_selected > 0) { queue_selected--; if (queue_selected < queue_scroll) queue_scroll = queue_selected; } browser_needs_redraw = 1; } 
-                    else if (ext == 80) { if (queue_selected == -1 && queue_count > 0) { queue_selected = queue_scroll; } else if (queue_selected < queue_count - 1) { queue_selected++; if (queue_selected >= queue_scroll + 11) queue_scroll = queue_selected - 10; } browser_needs_redraw = 1; }
-                    else if (ext == 83) { if (queue_selected >= 0 && queue_selected < queue_count) { for (int i = queue_selected; i < queue_count - 1; i++) { strcpy(queue_paths[i], queue_paths[i+1]); strcpy(queue_displays[i], queue_displays[i+1]); } queue_count--; if (queue_current == queue_selected) { advance_playlist = 1; queue_current = -1; } else if (queue_current > queue_selected) { queue_current--; } if (queue_selected >= queue_count) queue_selected = queue_count - 1; if (queue_scroll > 0 && queue_scroll > queue_count - 11) queue_scroll--; browser_needs_redraw = 1; } }
+                    else if (ext == 80) { if (queue_selected == -1 && queue_count > 0) { queue_selected = queue_scroll; } else if (queue_selected < queue_count - 1) { queue_selected++; if (queue_selected >= queue_scroll + 11 + XR) queue_scroll = queue_selected - 10 - XR; } browser_needs_redraw = 1; }
+                    else if (ext == 83) { if (queue_selected >= 0 && queue_selected < queue_count) { for (int i = queue_selected; i < queue_count - 1; i++) { strcpy(queue_paths[i], queue_paths[i+1]); strcpy(queue_displays[i], queue_displays[i+1]); } queue_count--; if (queue_current == queue_selected) { advance_playlist = 1; queue_current = -1; } else if (queue_current > queue_selected) { queue_current--; } if (queue_selected >= queue_count) queue_selected = queue_count - 1; if (queue_scroll > 0 && queue_scroll > queue_count - 11 - XR) queue_scroll--; browser_needs_redraw = 1; } }
                     c = 0;
                 } 
                 else if (ui_view == 4) {
@@ -4645,27 +4689,27 @@ int main(int argc, char* argv[]) {
             // --- START OF MAIN SCREEN CLICK LOGIC ---
             else if (ui_view == 0 || ui_view == 4) {
                  // --- TOP MENU BAR CLICKS ---
-                if (mouse_y == 1) { 
-                    if (mouse_x >= 1 && mouse_x <= 6) active_menu = 1; 
-                    else if (mouse_x >= 8 && mouse_x <= 14) active_menu = 2; 
-                    else if (mouse_x >= 16 && mouse_x <= 23) active_menu = 3; 
-                    else if (mouse_x >= 75 && mouse_x <= 78) keep_playing = 0; 
+                if (lay_y == 1) { 
+                    if (lay_x >= 1 && lay_x <= 6) active_menu = 1; 
+                    else if (lay_x >= 8 && lay_x <= 14) active_menu = 2; 
+                    else if (lay_x >= 16 && lay_x <= 23) active_menu = 3; 
+                    else if (lay_x >= 75 && lay_x <= 78) keep_playing = 0; 
                 } 
-                if (ui_view == 4 && mouse_y == 3 && mouse_x >= 69 && mouse_x <= 76) { if (has_mouse) hide_mouse(); ui_view = 0; force_ui_redraw = 1; browser_needs_redraw = 1; init_ui(app_filename); if (has_mouse) show_mouse(); }
-                else if (ui_view == 4 && mouse_y == 3 && mouse_x == 78) { if (info_scroll > 0) { info_scroll--; force_ui_redraw = 1; } }
-                else if (ui_view == 4 && mouse_y == 17 && mouse_x == 78) { info_scroll++; force_ui_redraw = 1; }
+                if (ui_view == 4 && lay_y == 3 && lay_x >= 69 && lay_x <= 76) { if (has_mouse) hide_mouse(); ui_view = 0; force_ui_redraw = 1; browser_needs_redraw = 1; init_ui(app_filename); if (has_mouse) show_mouse(); }
+                else if (ui_view == 4 && lay_y == 3 && lay_x == 78) { if (info_scroll > 0) { info_scroll--; force_ui_redraw = 1; } }
+                else if (ui_view == 4 && lay_y == 17 && lay_x == 78) { info_scroll++; force_ui_redraw = 1; }
                 
                 // --- PROGRESS BAR SEEKING ---
-                else if (mouse_y == 19 && mouse_x >= 9 && mouse_x <= 70) { 
+                else if (mouse_y == 19+XR && mouse_x >= 9 && mouse_x <= 70+XC) { 
                     if (has_active_file && active_audio_file && ui_total_seconds > 0) { 
-                        float pct = (float)(mouse_x - 9) / 61.0f; 
+                        float pct = (float)(mouse_x - 9) / (61.0f + XC); 
                         seek_audio(pct); 
                     } 
                 }
                 
                 // --- BOTTOM BUTTONS LOGIC ---
-                else if (mouse_y == 22) { 
-                    if (mouse_x >= 2 && mouse_x <= 6) { //playlist button
+                else if (lay_y == 22) { 
+                    if (lay_x >= 2 && lay_x <= 6) { //playlist button
                         if (has_mouse) hide_mouse(); 
                         ui_view = 3; 
                         browser_needs_redraw = 1; 
@@ -4673,104 +4717,104 @@ int main(int argc, char* argv[]) {
                         browser_enqueue_only = 0; 
                         init_ui(app_filename); 
                         if (has_mouse) show_mouse(); 
-                    } else if (mouse_x >= 8 && mouse_x <= 12) { //settings button
+                    } else if (lay_x >= 8 && lay_x <= 12) { //settings button
                         if (has_mouse) hide_mouse(); 
                         ui_view = 2; 
                         browser_needs_redraw = 1; 
                         force_ui_redraw = 1; 
                         if (has_mouse) show_mouse(); 
-                    } else if (mouse_x >= 20 && mouse_x <= 24) { //stop button
+                    } else if (lay_x >= 20 && lay_x <= 24) { //stop button
                         if (has_active_file && active_audio_file) { 
                             seek_audio(0.0f); is_paused = 1; 
                         } 
                     } 
-                    else if (mouse_x >= 26 && mouse_x <= 32) { //seek back 5 seconds
+                    else if (lay_x >= 26 && lay_x <= 32) { //seek back 5 seconds
                         if (has_active_file && active_audio_file) { 
                             seek_to_second(ui_current_sec - 5); 
                         } 
                     } 
-                    else if (mouse_x >= 34 && mouse_x <= 44) { //play/pause toggle
+                    else if (lay_x >= 34 && lay_x <= 44) { //play/pause toggle
                         if (has_active_file) {
                             is_paused = !is_paused;
                         } 
                     } 
-                    else if (mouse_x >= 46 && mouse_x <= 52) { //seek forward 5 seconds
+                    else if (lay_x >= 46 && lay_x <= 52) { //seek forward 5 seconds
                         if (has_active_file && active_audio_file) { 
                             seek_to_second(ui_current_sec + 5); 
                         } 
                     } 
-                    else if (mouse_x >= 54 && mouse_x <= 58) { //loop toggle
+                    else if (lay_x >= 54 && lay_x <= 58) { //loop toggle
                         if (has_active_file) { 
                             is_looping = !is_looping; 
                         } 
                     } 
-                    else if (mouse_y == 22) { //volume control
-                        if (mouse_x >= 67 && mouse_x <= 70) { 
+                    else if (lay_y == 22) { //volume control
+                        if (lay_x >= 67 && lay_x <= 70) { 
                             set_volume(master_volume - 5); 
                         } 
-                        else if (mouse_x >= 74 && mouse_x <= 77) { 
+                        else if (lay_x >= 74 && lay_x <= 77) { 
                             set_volume(master_volume + 5); 
                         } 
                     } 
                 }
             } 
             else if (ui_view == 1) { 
-                if (mouse_y == 4 && mouse_x >= 64 && mouse_x <= 75) { //search box click
+                if (lay_y == 4 && lay_x >= 64 && lay_x <= 75) { //search box click
                     active_input_field = 2; 
                     active_tab_element = 2; 
                     dialog_search_cursor = (int)strlen(dialog_search_text); 
                     browser_needs_redraw = 1; 
                 } 
-                else if (mouse_y == 4 && mouse_x >= 18 && mouse_x <= 58) { //address bar click
+                else if (lay_y == 4 && lay_x >= 18 && lay_x <= 58) { //address bar click
                     active_input_field = 3; 
                     active_tab_element = 1; 
                     dialog_address_cursor = (int)strlen(dialog_address_text); 
                     browser_needs_redraw = 1; 
                 }
-                else if (mouse_y == 20 && mouse_x >= 18 && mouse_x <= 57) { //filename box click
+                else if (lay_y == 20 && lay_x >= 18 && lay_x <= 57) { //filename box click
                     active_input_field = 4; 
                     active_tab_element = 4; 
                     dialog_filename_cursor = (int)strlen(dialog_file_name); 
                     browser_needs_redraw = 1; 
                 }
                 else { if (active_input_field != 0) browser_needs_redraw = 1; active_input_field = 0; }
-                if (mouse_y >= 9 && mouse_y <= 17 && mouse_x >= 18 && mouse_x <= 74) { int clicked_idx = file_scroll + (mouse_y - 9); if (clicked_idx < file_count) { clock_t current_click_time = clock(); if (clicked_idx == last_clicked_file_idx && (current_click_time - last_file_click_time) < (CLOCKS_PER_SEC / 2)) { execute_browser_ok(); last_clicked_file_idx = -1; } else { file_selected = clicked_idx; active_tab_element = 3; strcpy(dialog_file_name, file_list[file_selected].name); dialog_filename_cursor = (int)strlen(dialog_file_name); browser_needs_redraw = 1; last_clicked_file_idx = clicked_idx; last_file_click_time = current_click_time; } } }
-                else if (mouse_y == 20 && mouse_x >= 70 && mouse_x <= 77) { if (has_mouse) hide_mouse(); ui_view = 0; force_ui_redraw = 1; clear_inner_ui(); init_ui(app_filename); if (has_mouse) show_mouse(); }
-                else if (mouse_y == 20 && mouse_x >= 61 && mouse_x <= 68) { execute_browser_ok(); }
-                else if (mouse_y >= 9 && mouse_y <= 14 && mouse_x >= 2 && mouse_x <= 14) { char drive = 'C' + (mouse_y - 9); char temp_path[10]; sprintf(temp_path, "%c:\\", drive); if (access(temp_path, 0) == 0) { if (has_mouse) hide_mouse(); strcpy(current_dir, temp_path); strcpy(browser_status_msg, ""); load_dir(current_dir, 1); if (has_mouse) show_mouse(); } else { strcpy(browser_status_msg, "Directory doesnt exist"); browser_needs_redraw = 1; } }
-                else if (mouse_y == 7 && mouse_x == 76) { if (file_scroll > 0) { file_scroll--; browser_needs_redraw = 1; } }
-                else if (mouse_y == 17 && mouse_x == 76) { if (file_scroll < file_count - 9) { file_scroll++; browser_needs_redraw = 1; } }
-                else if (mouse_y == 4 && mouse_x >= 2 && mouse_x <= 5) { if (path_history_index > 0) { path_history_index--; strcpy(browser_status_msg, ""); load_dir(path_history[path_history_index], 0); } }
-                else if (mouse_y == 4 && mouse_x >= 7 && mouse_x <= 10) { if (path_history_index < path_history_count - 1) { path_history_index++; strcpy(browser_status_msg, ""); load_dir(path_history[path_history_index], 0); } }
-                else if (mouse_y == 4 && mouse_x >= 12 && mouse_x <= 14) { char new_path[512]; int len = (int)strlen(current_dir); if (len > 3) { len -= 2; while (len > 0 && current_dir[len] != '\\' && current_dir[len] != '/') len--; strncpy(new_path, current_dir, len + 1); new_path[len + 1] = '\0'; strcpy(browser_status_msg, ""); load_dir(new_path, 1); } }
-                else if (mouse_y == 1 && mouse_x >= 76 && mouse_x <= 78) { if (has_mouse) hide_mouse(); ui_view = 0; force_ui_redraw = 1; clear_inner_ui(); init_ui(app_filename); if (has_mouse) show_mouse(); }
+                if (mouse_y >= 9 && mouse_y <= 17+XR && mouse_x >= 18 && mouse_x <= 74+XC) { int clicked_idx = file_scroll + (mouse_y - 9); if (clicked_idx < file_count) { clock_t current_click_time = clock(); if (clicked_idx == last_clicked_file_idx && (current_click_time - last_file_click_time) < (CLOCKS_PER_SEC / 2)) { execute_browser_ok(); last_clicked_file_idx = -1; } else { file_selected = clicked_idx; active_tab_element = 3; strcpy(dialog_file_name, file_list[file_selected].name); dialog_filename_cursor = (int)strlen(dialog_file_name); browser_needs_redraw = 1; last_clicked_file_idx = clicked_idx; last_file_click_time = current_click_time; } } }
+                else if (lay_y == 20 && lay_x >= 70 && lay_x <= 77) { if (has_mouse) hide_mouse(); ui_view = 0; force_ui_redraw = 1; clear_inner_ui(); init_ui(app_filename); if (has_mouse) show_mouse(); }
+                else if (lay_y == 20 && lay_x >= 61 && lay_x <= 68) { execute_browser_ok(); }
+                else if (lay_y >= 9 && lay_y <= 14 && lay_x >= 2 && lay_x <= 14) { char drive = 'C' + (lay_y - 9); char temp_path[10]; sprintf(temp_path, "%c:\\", drive); if (access(temp_path, 0) == 0) { if (has_mouse) hide_mouse(); strcpy(current_dir, temp_path); strcpy(browser_status_msg, ""); load_dir(current_dir, 1); if (has_mouse) show_mouse(); } else { strcpy(browser_status_msg, "Directory doesnt exist"); browser_needs_redraw = 1; } }
+                else if (lay_y == 7 && lay_x == 76) { if (file_scroll > 0) { file_scroll--; browser_needs_redraw = 1; } }
+                else if (lay_y == 17 && lay_x == 76) { if (file_scroll < file_count - 9 - XR) { file_scroll++; browser_needs_redraw = 1; } }
+                else if (lay_y == 4 && lay_x >= 2 && lay_x <= 5) { if (path_history_index > 0) { path_history_index--; strcpy(browser_status_msg, ""); load_dir(path_history[path_history_index], 0); } }
+                else if (lay_y == 4 && lay_x >= 7 && lay_x <= 10) { if (path_history_index < path_history_count - 1) { path_history_index++; strcpy(browser_status_msg, ""); load_dir(path_history[path_history_index], 0); } }
+                else if (lay_y == 4 && lay_x >= 12 && lay_x <= 14) { char new_path[512]; int len = (int)strlen(current_dir); if (len > 3) { len -= 2; while (len > 0 && current_dir[len] != '\\' && current_dir[len] != '/') len--; strncpy(new_path, current_dir, len + 1); new_path[len + 1] = '\0'; strcpy(browser_status_msg, ""); load_dir(new_path, 1); } }
+                else if (lay_y == 1 && lay_x >= 76 && lay_x <= 78) { if (has_mouse) hide_mouse(); ui_view = 0; force_ui_redraw = 1; clear_inner_ui(); init_ui(app_filename); if (has_mouse) show_mouse(); }
             }
             else if (ui_view == 2) { //settings page
-                if (mouse_y == 1 && mouse_x >= 75 && mouse_x <= 78) { //close settings button
+                if (lay_y == 1 && lay_x >= 75 && lay_x <= 78) { //close settings button
                     keep_playing = 0;
                 }
-                else if (mouse_y == 3) { //tab bar
-                    if (mouse_x >= 17 && mouse_x <= 23) { //audio settings
+                else if (lay_y == 3) { //tab bar
+                    if (lay_x >= 17 && lay_x <= 23) { //audio settings
                         current_settings_tab = 3; 
                         browser_needs_redraw = 1; 
                     } 
-                    else if (mouse_x >= 25 && mouse_x <= 33) { //display settings
+                    else if (lay_x >= 25 && lay_x <= 33) { //display settings
                         current_settings_tab = 0; 
                         browser_needs_redraw = 1; 
                     } 
-                    else if (mouse_x >= 35 && mouse_x <= 44) { //graphics settings
+                    else if (lay_x >= 35 && lay_x <= 44) { //graphics settings
                         current_settings_tab = 1; 
                         browser_needs_redraw = 1; 
                     } 
-                    else if (mouse_x >= 46 && mouse_x <= 52) { //other settings
+                    else if (lay_x >= 46 && lay_x <= 52) { //other settings
                         current_settings_tab = 2; 
                         browser_needs_redraw = 1; 
                     } 
-                    else if (mouse_x >= 54 && mouse_x <= 61) { //visual settings
+                    else if (lay_x >= 54 && lay_x <= 61) { //visual settings
                         current_settings_tab = 4; 
                         browser_needs_redraw = 1; 
                     } 
-                    else if (mouse_x >= 71 && mouse_x <= 79) { //back button
+                    else if (lay_x >= 71 && lay_x <= 79) { //back button
                         if (has_mouse) hide_mouse(); 
                         ui_view = 0; 
                         force_ui_redraw = 1; 
@@ -4779,10 +4823,10 @@ int main(int argc, char* argv[]) {
                     } 
                 }
                 else if (current_settings_tab == 1) {
-                    if (mouse_y == 7 && mouse_x >= 4 && mouse_x <= 20) { setting_hover_effects = 0; browser_needs_redraw = 1; } 
-                    else if (mouse_y == 8 && mouse_x >= 4 && mouse_x <= 20) { setting_hover_effects = 1; browser_needs_redraw = 1; } 
+                    if (lay_y == 7 && lay_x >= 4 && lay_x <= 20) { setting_hover_effects = 0; browser_needs_redraw = 1; } 
+                    else if (lay_y == 8 && lay_x >= 4 && lay_x <= 20) { setting_hover_effects = 1; browser_needs_redraw = 1; } 
                     // --- WIRE UP THE MISSING ENABLE COLOR BUTTON! ---
-                    else if (mouse_y == 11 && mouse_x >= 2 && mouse_x <= 20) { 
+                    else if (lay_y == 11 && lay_x >= 2 && lay_x <= 20) { 
                         // Paralyze the button completely if MDA is detected!
                         if (video_address != 0xB0000) { 
                             setting_color = !setting_color; 
@@ -4791,22 +4835,22 @@ int main(int argc, char* argv[]) {
                         }
                     }
                     // ------------------------------------------------
-                    else if (mouse_y == 14 && mouse_x >= 4 && mouse_x <= 30) { setting_ansi_mode = 0; browser_needs_redraw = 1; } 
-                    else if (mouse_y == 15 && mouse_x >= 4 && mouse_x <= 30) { setting_ansi_mode = 1; browser_needs_redraw = 1; }
-                    if (mouse_y >= 18 && mouse_y <= 21) { 
-                        int col_idx = -1; if (mouse_x >= 27 && mouse_x <= 35) col_idx = 0; 
-                        else if (mouse_x >= 38 && mouse_x <= 46) col_idx = 1; else if (mouse_x >= 49 && mouse_x <= 56) col_idx = 2; 
-                        else if (mouse_x >= 59 && mouse_x <= 67) col_idx = 3; else if (mouse_x >= 70 && mouse_x <= 76) col_idx = 4; 
+                    else if (lay_y == 14 && lay_x >= 4 && lay_x <= 30) { setting_ansi_mode = 0; browser_needs_redraw = 1; } 
+                    else if (lay_y == 15 && lay_x >= 4 && lay_x <= 30) { setting_ansi_mode = 1; browser_needs_redraw = 1; }
+                    if (lay_y >= 18 && lay_y <= 21) { 
+                        int col_idx = -1; if (lay_x >= 27 && lay_x <= 35) col_idx = 0; 
+                        else if (lay_x >= 38 && lay_x <= 46) col_idx = 1; else if (lay_x >= 49 && lay_x <= 56) col_idx = 2; 
+                        else if (lay_x >= 59 && lay_x <= 67) col_idx = 3; else if (lay_x >= 70 && lay_x <= 76) col_idx = 4; 
                         if (col_idx != -1) {
-                            if (mouse_y == 18) { 
+                            if (lay_y == 18) { 
                                 toggle_theme_color(&setting_bg_color, col_idx); 
                                 enforce_theme_contrast(1); 
                             } 
-                            else if (mouse_y == 19) { 
+                            else if (lay_y == 19) { 
                                 toggle_theme_color(&setting_fg_color, col_idx); 
                                 enforce_theme_contrast(2); 
                             } 
-                            else if (mouse_y == 20) { 
+                            else if (lay_y == 20) { 
                                 toggle_theme_color(&setting_sel_color, col_idx); 
                                 enforce_theme_contrast(0); 
                             } 
@@ -4814,7 +4858,7 @@ int main(int argc, char* argv[]) {
                                 toggle_theme_color(&setting_crit_color, col_idx); enforce_theme_contrast(0); 
                             } 
                             browser_needs_redraw = 1; 
-                            if (mouse_y == 18 || mouse_y == 19) { 
+                            if (lay_y == 18 || lay_y == 19) { 
                                 if (has_mouse) hide_mouse(); force_ui_redraw = 1; init_ui(app_filename); if (has_mouse) show_mouse(); 
                             } 
                         } 
@@ -4822,30 +4866,30 @@ int main(int argc, char* argv[]) {
                 }
                 else if (current_settings_tab == 3) {
                     int setting_changed = 0;
-                    if (mouse_y == 8) { 
-                        if (mouse_x >= 26 && mouse_x <= 42 && config_is_pc_speaker != 0) { 
+                    if (lay_y == 8) { 
+                        if (lay_x >= 26 && lay_x <= 42 && config_is_pc_speaker != 0) { 
                             config_is_pc_speaker = 0; 
                             setting_changed = 1; 
                         } 
-                        else if (mouse_x >= 51 && mouse_x <= 68 && config_is_pc_speaker != 1) { 
+                        else if (lay_x >= 51 && lay_x <= 68 && config_is_pc_speaker != 1) { 
                             config_is_pc_speaker = 1; 
                             setting_changed = 1; 
                         } 
                     }
-                    else if (mouse_y == 10) { if (mouse_x >= 26 && mouse_x <= 39 && custom_sample_rate != 0) { custom_sample_rate = 0; setting_changed = 1; } else if (mouse_x >= 42 && mouse_x <= 48 && custom_sample_rate != 22050) { custom_sample_rate = 22050; setting_changed = 1; } else if (mouse_x >= 51 && mouse_x <= 57 && custom_sample_rate != 11025) { custom_sample_rate = 11025; setting_changed = 1; } else if (mouse_x >= 61 && mouse_x <= 66 && custom_sample_rate != 8000) { custom_sample_rate = 8000; setting_changed = 1; } }
-                    else if (mouse_y == 12) { if (mouse_x >= 26 && mouse_x <= 40 && custom_channels != 2) { custom_channels = 2; setting_changed = 1; } else if (mouse_x >= 51 && mouse_x <= 65 && custom_channels != 1) { custom_channels = 1; setting_changed = 1; } }
-                    else if (mouse_y == 14) { if (mouse_x >= 26 && mouse_x <= 38 && custom_buffer_size != 16384) { custom_buffer_size = 16384; setting_changed = 1; } else if (mouse_x >= 42 && mouse_x <= 49 && custom_buffer_size != 32768) { custom_buffer_size = 32768; setting_changed = 1; } else if (mouse_x >= 51 && mouse_x <= 65 && custom_buffer_size != 65536) { custom_buffer_size = 65536; setting_changed = 1; } }
-                    else if (mouse_y == 16) { if (mouse_x >= 26 && mouse_x <= 31 && pc_speaker_overdrive != 100) { pc_speaker_overdrive = 100; setting_changed = 1; } else if (mouse_x >= 33 && mouse_x <= 40 && pc_speaker_overdrive != 150) { pc_speaker_overdrive = 150; setting_changed = 1; } else if (mouse_x >= 42 && mouse_x <= 47 && pc_speaker_overdrive != 200) { pc_speaker_overdrive = 200; setting_changed = 1; } else if (mouse_x >= 51 && mouse_x <= 56 && pc_speaker_overdrive != 300) { pc_speaker_overdrive = 300; setting_changed = 1; } }
-                    else if (mouse_y == 18) { //486 mode settings
-                        if (mouse_x >= 26 && mouse_x <= 36 && !config_is_486) { 
+                    else if (lay_y == 10) { if (lay_x >= 26 && lay_x <= 39 && custom_sample_rate != 0) { custom_sample_rate = 0; setting_changed = 1; } else if (lay_x >= 42 && lay_x <= 48 && custom_sample_rate != 22050) { custom_sample_rate = 22050; setting_changed = 1; } else if (lay_x >= 51 && lay_x <= 57 && custom_sample_rate != 11025) { custom_sample_rate = 11025; setting_changed = 1; } else if (lay_x >= 61 && lay_x <= 66 && custom_sample_rate != 8000) { custom_sample_rate = 8000; setting_changed = 1; } }
+                    else if (lay_y == 12) { if (lay_x >= 26 && lay_x <= 40 && custom_channels != 2) { custom_channels = 2; setting_changed = 1; } else if (lay_x >= 51 && lay_x <= 65 && custom_channels != 1) { custom_channels = 1; setting_changed = 1; } }
+                    else if (lay_y == 14) { if (lay_x >= 26 && lay_x <= 38 && custom_buffer_size != 16384) { custom_buffer_size = 16384; setting_changed = 1; } else if (lay_x >= 42 && lay_x <= 49 && custom_buffer_size != 32768) { custom_buffer_size = 32768; setting_changed = 1; } else if (lay_x >= 51 && lay_x <= 65 && custom_buffer_size != 65536) { custom_buffer_size = 65536; setting_changed = 1; } }
+                    else if (lay_y == 16) { if (lay_x >= 26 && lay_x <= 31 && pc_speaker_overdrive != 100) { pc_speaker_overdrive = 100; setting_changed = 1; } else if (lay_x >= 33 && lay_x <= 40 && pc_speaker_overdrive != 150) { pc_speaker_overdrive = 150; setting_changed = 1; } else if (lay_x >= 42 && lay_x <= 47 && pc_speaker_overdrive != 200) { pc_speaker_overdrive = 200; setting_changed = 1; } else if (lay_x >= 51 && lay_x <= 56 && pc_speaker_overdrive != 300) { pc_speaker_overdrive = 300; setting_changed = 1; } }
+                    else if (lay_y == 18) { //486 mode settings
+                        if (lay_x >= 26 && lay_x <= 36 && !config_is_486) { 
                             config_is_486 = 1; 
                             setting_changed = 1; 
                         } 
-                        else if (mouse_x >= 51 && mouse_x <= 62 && config_is_486) { 
+                        else if (lay_x >= 51 && lay_x <= 62 && config_is_486) { 
                             config_is_486 = 0; setting_changed = 1; 
                         } 
                     }
-                    else if (mouse_y == 22 && mouse_x >= 63 && mouse_x <= 76) { save_config(); settings_saved_flag = 1; browser_needs_redraw = 1; }
+                    else if (lay_y == 22 && lay_x >= 63 && lay_x <= 76) { save_config(); settings_saved_flag = 1; browser_needs_redraw = 1; }
                     if (setting_changed) { 
                         browser_needs_redraw = 1; 
                         if (global_is_pc_speaker) build_speaker_lut(); // Update math if overdrive changed!
@@ -4853,67 +4897,67 @@ int main(int argc, char* argv[]) {
                 }
                 else if (current_settings_tab == 4) {
                     int setting_changed = 0;
-                    if (mouse_y == 7) {
-                        if (mouse_x >= 4 && mouse_x <= 13) { vis_vu_peaks = !vis_vu_peaks; setting_changed = 1; }
-                        else if (mouse_x >= 32 && mouse_x <= 39) { vis_vu_falloff = 0; setting_changed = 1; }
-                        else if (mouse_x >= 41 && mouse_x <= 50) { vis_vu_falloff = 1; setting_changed = 1; }
-                        else if (mouse_x >= 52 && mouse_x <= 59) { vis_vu_falloff = 2; setting_changed = 1; }
+                    if (lay_y == 7) {
+                        if (lay_x >= 4 && lay_x <= 13) { vis_vu_peaks = !vis_vu_peaks; setting_changed = 1; }
+                        else if (lay_x >= 32 && lay_x <= 39) { vis_vu_falloff = 0; setting_changed = 1; }
+                        else if (lay_x >= 41 && lay_x <= 50) { vis_vu_falloff = 1; setting_changed = 1; }
+                        else if (lay_x >= 52 && lay_x <= 59) { vis_vu_falloff = 2; setting_changed = 1; }
                     }
-                    else if (mouse_y == 8) {
+                    else if (lay_y == 8) {
                         // Cycles the DOS colors strictly from 8 (Dark Gray) to 15 (Bright White)
-                        if (mouse_x >= 17 && mouse_x <= 19) { vis_vu_c1--; if (vis_vu_c1 < 8) vis_vu_c1 = 15; setting_changed = 1; }
-                        else if (mouse_x >= 23 && mouse_x <= 25) { vis_vu_c1++; if (vis_vu_c1 > 15) vis_vu_c1 = 8; setting_changed = 1; }
-                        else if (mouse_x >= 40 && mouse_x <= 42) { vis_vu_c2--; if (vis_vu_c2 < 8) vis_vu_c2 = 15; setting_changed = 1; }
-                        else if (mouse_x >= 46 && mouse_x <= 48) { vis_vu_c2++; if (vis_vu_c2 > 15) vis_vu_c2 = 8; setting_changed = 1; }
-                        else if (mouse_x >= 63 && mouse_x <= 65) { vis_vu_c3--; if (vis_vu_c3 < 8) vis_vu_c3 = 15; setting_changed = 1; }
-                        else if (mouse_x >= 69 && mouse_x <= 71) { vis_vu_c3++; if (vis_vu_c3 > 15) vis_vu_c3 = 8; setting_changed = 1; }
+                        if (lay_x >= 17 && lay_x <= 19) { vis_vu_c1--; if (vis_vu_c1 < 8) vis_vu_c1 = 15; setting_changed = 1; }
+                        else if (lay_x >= 23 && lay_x <= 25) { vis_vu_c1++; if (vis_vu_c1 > 15) vis_vu_c1 = 8; setting_changed = 1; }
+                        else if (lay_x >= 40 && lay_x <= 42) { vis_vu_c2--; if (vis_vu_c2 < 8) vis_vu_c2 = 15; setting_changed = 1; }
+                        else if (lay_x >= 46 && lay_x <= 48) { vis_vu_c2++; if (vis_vu_c2 > 15) vis_vu_c2 = 8; setting_changed = 1; }
+                        else if (lay_x >= 63 && lay_x <= 65) { vis_vu_c3--; if (vis_vu_c3 < 8) vis_vu_c3 = 15; setting_changed = 1; }
+                        else if (lay_x >= 69 && lay_x <= 71) { vis_vu_c3++; if (vis_vu_c3 > 15) vis_vu_c3 = 8; setting_changed = 1; }
                     }
-                    else if (mouse_y == 11) {
+                    else if (lay_y == 11) {
                         // Cycles the DOS colors strictly from 8 (Dark Gray) to 15 (Bright White)
-                        if (mouse_x >= 4 && mouse_x <= 13) { vis_bar_peaks = !vis_bar_peaks; setting_changed = 1; }
-                        else if (mouse_x >= 32 && mouse_x <= 39) { vis_bar_falloff = 0; setting_changed = 1; }
-                        else if (mouse_x >= 41 && mouse_x <= 50) { vis_bar_falloff = 1; setting_changed = 1; }
-                        else if (mouse_x >= 52 && mouse_x <= 59) { vis_bar_falloff = 2; setting_changed = 1; }
+                        if (lay_x >= 4 && lay_x <= 13) { vis_bar_peaks = !vis_bar_peaks; setting_changed = 1; }
+                        else if (lay_x >= 32 && lay_x <= 39) { vis_bar_falloff = 0; setting_changed = 1; }
+                        else if (lay_x >= 41 && lay_x <= 50) { vis_bar_falloff = 1; setting_changed = 1; }
+                        else if (lay_x >= 52 && lay_x <= 59) { vis_bar_falloff = 2; setting_changed = 1; }
                     }
-                    else if (mouse_y == 12) {
+                    else if (lay_y == 12) {
                         // Cycles the DOS colors strictly from 8 (Dark Gray) to 15 (Bright White)
-                        if (mouse_x >= 17 && mouse_x <= 19) { vis_bar_c1--; if (vis_bar_c1 < 8) vis_bar_c1 = 15; setting_changed = 1; }
-                        else if (mouse_x >= 23 && mouse_x <= 25) { vis_bar_c1++; if (vis_bar_c1 > 15) vis_bar_c1 = 8; setting_changed = 1; }
-                        else if (mouse_x >= 40 && mouse_x <= 42) { vis_bar_c2--; if (vis_bar_c2 < 8) vis_bar_c2 = 15; setting_changed = 1; }
-                        else if (mouse_x >= 46 && mouse_x <= 48) { vis_bar_c2++; if (vis_bar_c2 > 15) vis_bar_c2 = 8; setting_changed = 1; }
-                        else if (mouse_x >= 63 && mouse_x <= 65) { vis_bar_c3--; if (vis_bar_c3 < 8) vis_bar_c3 = 15; setting_changed = 1; }
-                        else if (mouse_x >= 69 && mouse_x <= 71) { vis_bar_c3++; if (vis_bar_c3 > 15) vis_bar_c3 = 8; setting_changed = 1; }
+                        if (lay_x >= 17 && lay_x <= 19) { vis_bar_c1--; if (vis_bar_c1 < 8) vis_bar_c1 = 15; setting_changed = 1; }
+                        else if (lay_x >= 23 && lay_x <= 25) { vis_bar_c1++; if (vis_bar_c1 > 15) vis_bar_c1 = 8; setting_changed = 1; }
+                        else if (lay_x >= 40 && lay_x <= 42) { vis_bar_c2--; if (vis_bar_c2 < 8) vis_bar_c2 = 15; setting_changed = 1; }
+                        else if (lay_x >= 46 && lay_x <= 48) { vis_bar_c2++; if (vis_bar_c2 > 15) vis_bar_c2 = 8; setting_changed = 1; }
+                        else if (lay_x >= 63 && lay_x <= 65) { vis_bar_c3--; if (vis_bar_c3 < 8) vis_bar_c3 = 15; setting_changed = 1; }
+                        else if (lay_x >= 69 && lay_x <= 71) { vis_bar_c3++; if (vis_bar_c3 > 15) vis_bar_c3 = 8; setting_changed = 1; }
                     }
-                    else if (mouse_y == 13) {
-                        if (mouse_x >= 17 && mouse_x <= 25) { vis_bar_style = 0; setting_changed = 1; }
-                        else if (mouse_x >= 27 && mouse_x <= 36) { vis_bar_style = 1; setting_changed = 1; }
+                    else if (lay_y == 13) {
+                        if (lay_x >= 17 && lay_x <= 25) { vis_bar_style = 0; setting_changed = 1; }
+                        else if (lay_x >= 27 && lay_x <= 36) { vis_bar_style = 1; setting_changed = 1; }
                     }
-                    else if (mouse_y == 16) {
-                        if (mouse_x >= 17 && mouse_x <= 24) { vis_dbg_refresh = 0; setting_changed = 1; }
-                        else if (mouse_x >= 26 && mouse_x <= 34) { vis_dbg_refresh = 1; setting_changed = 1; }
-                        else if (mouse_x >= 36 && mouse_x <= 45) { vis_dbg_refresh = 2; setting_changed = 1; }
-                        else if (mouse_x >= 61 && mouse_x <= 67) { vis_dbg_detail = 0; setting_changed = 1; }
-                        else if (mouse_x >= 69 && mouse_x <= 75) { vis_dbg_detail = 1; setting_changed = 1; }
+                    else if (lay_y == 16) {
+                        if (lay_x >= 17 && lay_x <= 24) { vis_dbg_refresh = 0; setting_changed = 1; }
+                        else if (lay_x >= 26 && lay_x <= 34) { vis_dbg_refresh = 1; setting_changed = 1; }
+                        else if (lay_x >= 36 && lay_x <= 45) { vis_dbg_refresh = 2; setting_changed = 1; }
+                        else if (lay_x >= 61 && lay_x <= 67) { vis_dbg_detail = 0; setting_changed = 1; }
+                        else if (lay_x >= 69 && lay_x <= 75) { vis_dbg_detail = 1; setting_changed = 1; }
                     }
-                    else if (mouse_y == 18) {
-                        if (mouse_x >= 18 && mouse_x <= 29) { vis_fps_cap = 0; setting_changed = 1; }
-                        else if (mouse_x >= 31 && mouse_x <= 40) { vis_fps_cap = 1; setting_changed = 1; }
-                        else if (mouse_x >= 42 && mouse_x <= 51) { vis_fps_cap = 2; setting_changed = 1; }
+                    else if (lay_y == 18) {
+                        if (lay_x >= 18 && lay_x <= 29) { vis_fps_cap = 0; setting_changed = 1; }
+                        else if (lay_x >= 31 && lay_x <= 40) { vis_fps_cap = 1; setting_changed = 1; }
+                        else if (lay_x >= 42 && lay_x <= 51) { vis_fps_cap = 2; setting_changed = 1; }
                     }
-                    else if (mouse_y == 22 && mouse_x >= 63 && mouse_x <= 76) { 
+                    else if (lay_y == 22 && lay_x >= 63 && lay_x <= 76) { 
                         save_config(); settings_saved_flag = 1; browser_needs_redraw = 1; 
                     }
                     if (setting_changed) { browser_needs_redraw = 1; }
                 }
             }
             else if (ui_view == 3) {//playlist view
-                if (mouse_y == 1) { //top bar clicks
-                    if (mouse_x >= 1 && mouse_x <= 6) active_menu = 1; 
-                    else if (mouse_x >= 8 && mouse_x <= 14) active_menu = 2; 
-                    else if (mouse_x >= 16 && mouse_x <= 23) active_menu = 3; 
-                    else if (mouse_x >= 75 && mouse_x <= 78) keep_playing = 0; 
+                if (lay_y == 1) { //top bar clicks
+                    if (lay_x >= 1 && lay_x <= 6) active_menu = 1; 
+                    else if (lay_x >= 8 && lay_x <= 14) active_menu = 2; 
+                    else if (lay_x >= 16 && lay_x <= 23) active_menu = 3; 
+                    else if (lay_x >= 75 && lay_x <= 78) keep_playing = 0; 
                 }
-                else if (mouse_y == 22 && mouse_x >= 2 && mouse_x <= 6) { //back to main screen button
+                else if (lay_y == 22 && lay_x >= 2 && lay_x <= 6) { //back to main screen button
                     if (has_mouse) hide_mouse(); 
                     ui_view = 0; 
                     browser_needs_redraw = 1; 
@@ -4921,7 +4965,7 @@ int main(int argc, char* argv[]) {
                     init_ui(app_filename); 
                     if (has_mouse) show_mouse(); 
                 }
-                else if (mouse_y >= 5 && mouse_y <= 15 && mouse_x >= 1 && mouse_x <= 76) { //playlist item clicks
+                else if (mouse_y >= 5 && mouse_y <= 15+XR && mouse_x >= 1 && mouse_x <= 76+XC) { //playlist item clicks
                     int clicked_idx = queue_scroll + (mouse_y - 5); 
                     if (clicked_idx < queue_count) { 
                         clock_t current_click_time = clock(); 
@@ -4936,49 +4980,49 @@ int main(int argc, char* argv[]) {
                         } 
                     } 
                 }
-                else if (mouse_y == 19 && mouse_x >= 9 && mouse_x <= 70) { 
+                else if (mouse_y == 19+XR && mouse_x >= 9 && mouse_x <= 70+XC) { 
                     if (has_active_file && ui_total_seconds > 0) { 
-                        float pct = (float)(mouse_x - 9) / 61.0f; 
+                        float pct = (float)(mouse_x - 9) / (61.0f + XC); 
                         if (pct < 0.0f) pct = 0.0f; if (pct > 1.0f) pct = 1.0f; 
                         if (active_audio_file) seek_audio(pct);
                     } 
                 }
-                else if (mouse_y == 22) { //bottom button clicks
-                    if (mouse_x >= 8 && mouse_x <= 12) { //settings button
+                else if (lay_y == 22) { //bottom button clicks
+                    if (lay_x >= 8 && lay_x <= 12) { //settings button
                         if (has_mouse) hide_mouse(); 
                         ui_view = 2; 
                         browser_needs_redraw = 1; 
                         force_ui_redraw = 1; 
                         if (has_mouse) show_mouse(); 
                     } 
-                    else if (mouse_x >= 20 && mouse_x <= 24) { //stop button
+                    else if (lay_x >= 20 && lay_x <= 24) { //stop button
                         if (has_active_file && active_audio_file) { seek_audio(0.0f); is_paused = 1; } 
                     } 
-                    else if (mouse_x >= 26 && mouse_x <= 32) { //seek back 5 seconds
+                    else if (lay_x >= 26 && lay_x <= 32) { //seek back 5 seconds
                         if (has_active_file && active_audio_file) seek_to_second(ui_current_sec - 5); 
                     } 
-                    else if (mouse_x >= 34 && mouse_x <= 44) { //play/pause toggle
+                    else if (lay_x >= 34 && lay_x <= 44) { //play/pause toggle
                         if (has_active_file) { 
                             is_paused = !is_paused; 
                         } 
                     } 
-                    else if (mouse_x >= 46 && mouse_x <= 52) { //seek forward 5 seconds
+                    else if (lay_x >= 46 && lay_x <= 52) { //seek forward 5 seconds
                         if (has_active_file && active_audio_file) seek_to_second(ui_current_sec + 5); 
                     } 
-                    else if (mouse_x >= 54 && mouse_x <= 58) { 
+                    else if (lay_x >= 54 && lay_x <= 58) { 
                         if (has_active_file) { 
                             is_looping = !is_looping; 
                         } 
                     } 
-                    else if (mouse_x >= 67 && mouse_x <= 70) { 
+                    else if (lay_x >= 67 && lay_x <= 70) { 
                         set_volume(master_volume - 5); 
                     } 
-                    else if (mouse_x >= 74 && mouse_x <= 77) { 
+                    else if (lay_x >= 74 && lay_x <= 77) { 
                         set_volume(master_volume + 5); 
                     } 
                 }
-                else if (mouse_y == 17) {
-                    if (mouse_x >= 1 && mouse_x <= 19) { 
+                else if (lay_y == 17) {
+                    if (lay_x >= 1 && lay_x <= 19) { 
                         if (has_mouse) hide_mouse(); 
                         ui_view = 1; 
                         browser_enqueue_only = 0; 
@@ -4992,7 +5036,7 @@ int main(int argc, char* argv[]) {
                         init_ui(app_filename); 
                         if (has_mouse) show_mouse(); 
                     } 
-                    else if (mouse_x >= 21 && mouse_x <= 34) { 
+                    else if (lay_x >= 21 && lay_x <= 34) { 
                         if (has_mouse) hide_mouse(); 
                         ui_view = 1; active_tab_element = 0; 
                         active_input_field = 0; 
@@ -5002,7 +5046,7 @@ int main(int argc, char* argv[]) {
                         init_ui(app_filename); 
                         if (has_mouse) show_mouse(); 
                     } 
-                    else if (mouse_x >= 36 && mouse_x <= 48) { 
+                    else if (lay_x >= 36 && lay_x <= 48) { 
                         queue_count = 0; 
                         queue_current = -1; 
                         queue_selected = -1; 
@@ -5010,7 +5054,7 @@ int main(int argc, char* argv[]) {
                         advance_playlist = 1; 
                         browser_needs_redraw = 1; 
                     } 
-                    else if (mouse_x >= 50 && mouse_x <= 60) { 
+                    else if (lay_x >= 50 && lay_x <= 60) { 
                         if (queue_selected >= 0 && queue_selected < queue_count - 1) { 
                             char temp_path[512], temp_disp[64]; 
                             strcpy(temp_path, queue_paths[queue_selected+1]); 
@@ -5024,7 +5068,7 @@ int main(int argc, char* argv[]) {
                             browser_needs_redraw = 1; 
                         } 
                     } 
-                    else if (mouse_x >= 62 && mouse_x <= 70) { 
+                    else if (lay_x >= 62 && lay_x <= 70) { 
                         if (queue_selected > 0 && queue_selected < queue_count) { 
                             char temp_path[512], temp_disp[64]; 
                             strcpy(temp_path, queue_paths[queue_selected-1]); 
@@ -5037,7 +5081,7 @@ int main(int argc, char* argv[]) {
                             queue_selected--; browser_needs_redraw = 1; 
                         } 
                     } 
-                    else if (mouse_x >= 72 && mouse_x <= 76) { 
+                    else if (lay_x >= 72 && lay_x <= 76) { 
                         if (queue_selected >= 0 && queue_selected < queue_count) { 
                             for (int i = queue_selected; i < queue_count - 1; i++) { 
                                 strcpy(queue_paths[i], queue_paths[i+1]); 
@@ -5051,17 +5095,17 @@ int main(int argc, char* argv[]) {
                                 queue_current--; 
                             } 
                             if (queue_selected >= queue_count) queue_selected = queue_count - 1; 
-                            if (queue_scroll > 0 && queue_scroll > queue_count - 11) queue_scroll--; 
+                            if (queue_scroll > 0 && queue_scroll > queue_count - 11 - XR) queue_scroll--; 
                             browser_needs_redraw = 1; 
                         } 
                     } 
-                    else if (mouse_x == 78) { 
-                        if (queue_scroll < queue_count - 11) { 
+                    else if (lay_x == 78) { 
+                        if (queue_scroll < queue_count - 11 - XR) { 
                             queue_scroll++; browser_needs_redraw = 1; 
                         } 
                     } 
                 }
-                else if (mouse_y == 3 && mouse_x == 78) { 
+                else if (lay_y == 3 && lay_x == 78) { 
                     if (queue_scroll > 0) { queue_scroll--; 
                         browser_needs_redraw = 1; 
                     } 
@@ -5094,145 +5138,3 @@ int main(int argc, char* argv[]) {
 }
 
 #include "GFXTEXT.H"
-
-// --- Full screen in graphics modes ---
-// The player is always 80x25 cells. Instead of leaving black borders, every cell is made as big
-// as the picture allows (640x480: 8x19, 800x600: 10x24, 1024x768: 13x31...), so the mouse and
-// all the layout code keep working with plain 80x25 positions.
-#define STRETCH_MAX_W 2048
-static unsigned char st_pixels[STRETCH_MAX_W + 64];    // one line, a colour number per pixel
-static unsigned char st_out[STRETCH_MAX_W * 4 + 64];   // the same line in the card's format
-static unsigned char st_bit[STRETCH_MAX_W + 64];       // which font bit each pixel shows
-
-int st_x(int col) { return col * gfx_w / 80; }
-int st_y(int row) { return row * gfx_h / 25; }
-
-void stretch_setup() {
-    stretch_on = (gfx_kind && gfx_kind != GFX_CGA4 && gfx_w >= 640 && gfx_w <= STRETCH_MAX_W && gfx_h >= 200);
-    if (!stretch_on) return;
-    SCREEN_COLS = 80; SCREEN_ROWS = 25;
-    for (int c = 0; c < 80; c++) {
-        int left = st_x(c), w = st_x(c + 1) - left;
-        for (int x = 0; x < w; x++) st_bit[left + x] = 0x80 >> (x * 8 / w);
-    }
-}
-
-// Converts pixels x0..x1-1 and writes them on line y. 'again': same picture as the line before.
-void st_put_line(int y, int x0, int x1, int again) {
-    unsigned long off = gfx_line_start(y);
-    int n = x1 - x0;
-    unsigned char* px = st_pixels + x0;
-
-    if (gfx_kind == GFX_PLANAR) {
-        int bytes = n / 8;
-        if (!again) for (int i = 0; i < bytes; i++) {
-            unsigned int a, b;
-            memcpy(&a, px + i * 8, 4); memcpy(&b, px + i * 8 + 4, 4);
-            for (int p = 0; p < 4; p++) { // collects bit p of 8 pixels
-                unsigned int hi = (((a >> p) & 0x01010101) * 0x08040201) >> 24;
-                unsigned int lo = (((b >> p) & 0x01010101) * 0x08040201) >> 24;
-                st_out[p * 256 + i] = ((hi & 15) << 4) | (lo & 15);
-            }
-        }
-        int left = 15;
-        for (int p = 0; p < 4; p++) {
-            if (!(left & (1 << p))) continue;
-            int planes = 1 << p; // planes with the same contents go in one write
-            for (int q = p + 1; q < 4; q++)
-                if ((left & (1 << q)) && memcmp(st_out + p * 256, st_out + q * 256, bytes) == 0) planes |= 1 << q;
-            left &= ~planes;
-            gfx_out16(0x3C4, (planes << 8) | 2);
-            gfx_put(off + x0 / 8, st_out + p * 256, bytes);
-        }
-        return;
-    }
-    if (gfx_kind == GFX_BITS) {
-        if (!again) for (int i = 0; i < n / 8; i++) {
-            int v = 0;
-            for (int b = 0; b < 8; b++) v = (v << 1) | (px[i * 8 + b] ? 1 : 0);
-            st_out[i] = v;
-        }
-        gfx_put(off + x0 / 8, st_out, n / 8);
-        return;
-    }
-    if (gfx_bypp == 1) { gfx_put(off + x0, px, n); return; }
-    if (!again) {
-        unsigned char* p = st_out;
-        for (int i = 0; i < n; i++) {
-            unsigned long v = gfx_pal[px[i]];
-            *p++ = (unsigned char)v; *p++ = (unsigned char)(v >> 8);
-            if (gfx_bypp > 2) *p++ = (unsigned char)(v >> 16);
-            if (gfx_bypp > 3) *p++ = 0;
-        }
-    }
-    gfx_put(off + (unsigned long)x0 * gfx_bypp, st_out, n * gfx_bypp);
-}
-
-// Draws cells first..last of a row; gfx_row holds the whole row
-void st_draw_run(int row, int first, int last, int base_bg) {
-    int x0 = st_x(first), x1 = st_x(last + 1);
-    if (gfx_kind == GFX_PLANAR || gfx_kind == GFX_BITS) { // whole bytes only: take neighbours along
-        x0 &= ~7; x1 = (x1 + 7) & ~7; if (x1 > gfx_w) x1 = gfx_w;
-        while (first > 0 && st_x(first) > x0) first--;
-        while (last < 79 && st_x(last + 1) < x1) last++;
-    }
-    int shades = 0;
-    for (int c = first; c <= last; c++) {
-        unsigned char ch = gfx_row[c * 2];
-        gfx_glyph[c] = gfx_font + ch * font_height;
-        gfx_cell_colors(c, gfx_row[c * 2 + 1], base_bg);
-        if (ch >= 0xB0 && ch <= 0xB2) shades = 1;
-    }
-
-    int top = st_y(row), h = st_y(row + 1) - top;
-    int pad = (h * 4 < font_height * 5) ? (h - font_height) / 2 : -1; // nearly the font's size: keep letters exact
-    int old_line = -2, old_letter = -2;
-    for (int y = 0; y < h; y++) {
-        int line = y * font_height / h; // frames and blocks always fill the cell, so they join up
-        int letter = line;
-        if (pad >= 0) { letter = y - pad; if (letter < 0 || letter >= font_height) letter = -1; }
-        int again = (!shades && line == old_line && letter == old_letter);
-        old_line = line; old_letter = letter;
-
-        if (!again) for (int c = first; c <= last; c++) {
-            unsigned char ch = gfx_row[c * 2], fg = gfx_fg[c], bg = gfx_bg[c], bits;
-            int x = st_x(c), end = st_x(c + 1);
-            if (ch >= 0xB0 && ch <= 0xB2) { // dot patterns are repeated, not stretched
-                bits = gfx_glyph[c][(top + y) % font_height];
-                for (; x < end; x++) st_pixels[x] = (bits & (0x80 >> (x & 7))) ? fg : bg;
-                continue;
-            }
-            if (ch > 0xB2 && ch <= 0xDF) bits = gfx_glyph[c][line];
-            else bits = (letter < 0) ? 0 : gfx_glyph[c][letter];
-            if (bits == 0) memset(st_pixels + x, bg, end - x);
-            else if (bits == 0xFF) memset(st_pixels + x, fg, end - x);
-            else for (; x < end; x++) st_pixels[x] = (bits & st_bit[x]) ? fg : bg;
-        }
-        st_put_line(top + y, x0, x1, again);
-    }
-}
-
-// Same job as gfx_flush(): draws every cell that changed since the last call
-void stretch_flush() {
-    int started = 0, base_bg = get_bg_color() >> 4;
-    for (int row = 0; row < 25; row++) {
-        unsigned char* shown = gfx_shown + row * 160;
-        gfx_get_row(row);
-        if (memcmp(gfx_row, shown, 160) == 0) continue;
-        if (!started) {
-            started = 1;
-            gfx_bank = (video_mode >= 0x100) ? -1 : 0;
-            if (gfx_kind == GFX_PLANAR) { // plain writes, one or more planes at a time
-                gfx_out16(0x3CE, 0x0001); gfx_out16(0x3CE, 0x0003);
-                gfx_out16(0x3CE, 0x0005); gfx_out16(0x3CE, 0xFF08);
-            }
-        }
-        for (int c = 0; c < 80; c++) {
-            int first = c;
-            while (c < 80 && (gfx_row[c * 2] != shown[c * 2] || gfx_row[c * 2 + 1] != shown[c * 2 + 1])) c++;
-            if (c > first) st_draw_run(row, first, c - 1, base_bg);
-        }
-        memcpy(shown, gfx_row, 160);
-    }
-    if (started && gfx_kind == GFX_PLANAR) gfx_out16(0x3C4, 0x0F02);
-}

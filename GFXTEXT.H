@@ -16,7 +16,9 @@
 #define GFX_BITS   2   /* 1 bit per pixel */
 #define GFX_CGA4   3   /* 2 bits per pixel */
 #define GFX_PACKED 4   /* 1 to 4 bytes per pixel */
+#ifndef GFX_MAX_COLS /* a program can set its own limit first */
 #define GFX_MAX_COLS 160
+#endif
 
 int gfx_kind = 0;
 int gfx_w, gfx_h, gfx_bypp;

@@ -21,13 +21,14 @@ Menus preview
 
 These changes are in the source code here. The v2.0 release download does not have them yet. They were tested in DOSBox-X only, not on real hardware yet.
 
- - **Graphics modes:** the player also runs in VGA and VESA graphics modes, with the mouse (`/G` or `/G:103`).
+ - **Graphics modes:** the player also runs in VGA and VESA graphics modes, with the mouse (`/G` or `/G:103`). Letters keep their real 8x16 shape, so bigger modes fit more text: 100x37 at 800x600, 128x48 at 1024x768. The lists get longer and the song names wider.
  - **Smoother visualizers:** the bars follow the sound at the play position instead of jumping a few times a second.
  - **ESP-Companion processing (experimental):** an ESP32 on the parallel port can decode the MP3 for a slow PC. See below.
  - **Several songs at once:** `MUSIC *.MP3 MIX.M3U` plays them one after another.
  - Fixed: 16-bit mono files were silent on the Sound Blaster 16.
  - Fixed: 8, 11 and 12 kHz MP3s showed the wrong length and speed.
  - Fixed: WAV files skipped ahead after a seek or Stop.
+ - Fixed: mouse clicks could be ignored, depending on how the program was compiled.
 
 File menu in graphics mode 103h (800x600, 256 colours), running under DOSBox-X
 
