@@ -1,4 +1,3 @@
-//Version 2.0 code, use the DJGPP's GCC compiler, made by Rajeev Tiwari with the help of Google Gemini.
 #include <stdio.h>
 #include <stdlib.h>
 #include <conio.h> 
@@ -178,14 +177,16 @@ int setting_crit_color = 4;
 int active_tab_element = -1;
 
 const char* file_menu[] = { 
-    "\xC3\xC4\xC4\xC4\xC4\xC4\xC4\xC1\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC1\xC2\xC4",
-    "\xB3 Open File     \xB3",
-    "\xB3 Open Playlist \xB3",
-    "\xB3 Media Info    \xB3",
-    "\xB3 Settings      \xB3",
-    "\xC3\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xB4",
-    "\xB3 Exit          \xB3",
-    "\xC3\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xD9"
+    "\xC3\xC4\xC4\xC4\xC4\xC4\xC4\xC1\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC1\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC1\xC4\xC4\xC4\xC2",
+    "\xB3"" Open File                 " "\xB3",
+    "\xB3"" Open Playlist             " "\xB3",
+    "\xB3"" Media Info                " "\xB3",
+    "\xB3"" Settings                  " "\xB3",
+    "\xC3\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xB4",
+    "\xB3"" ESP-Companion processing  " "\xB3",
+    "\xC3\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xB4",
+    "\xB3" " Exit                      " "\xB3",
+    "\xC3\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xC4\xD9"
 };
 
 const char* audio_menu[] = { 
@@ -265,14 +266,13 @@ int vis_dbg_refresh = 0;    // 0=Real-time, 1=500ms, 2=1000ms
 int vis_dbg_detail = 0;     // 0=Standard, 1=Advanced
 int vis_fps_cap = 0;        // 0=Uncapped, 1=30 FPS, 2=15 FPS
 // -----------------------------------
-int vu_left_peak = 0, vu_right_peak = 0;
-int next_vu_left_peak = 0, next_vu_right_peak = 0;  
-int smoothed_vu_left = 0, smoothed_vu_right = 0;   
-
 #define NUM_BANDS 10
-int spectrum_peaks[NUM_BANDS] = {0};
-int next_spectrum_peaks[NUM_BANDS] = {0};
-int smoothed_spectrum[NUM_BANDS] = {0};
+#define VIS_WINDOW 1024                 // Sample frames analysed per visualizer update (~23ms at 44.1kHz)
+
+// Levels are 0-32767. "target" = loudness of the audio playing right now,
+// "level" = what is on screen, "peak" = the hovering peak marker.
+int vu_target[2] = {0}, vu_level[2] = {0}, vu_peak[2] = {0};
+int band_target[NUM_BANDS] = {0}, band_level[NUM_BANDS] = {0}, band_peak[NUM_BANDS] = {0};
 
 unsigned char pc_speaker_dma[65536]; 
 volatile int dma_play_pos = 0;
@@ -318,6 +318,33 @@ void refill_stream() {
         current_ram_ptr = stream_buffer;
     }
 }
+
+// --- ESP-COMPANION PROCESSING: the ESP32 decodes the MP3, the sound comes back here ---
+#include "ESPCOMP.H"
+void toggle_companion();
+
+// --- SCREEN LAYOUT & GRAPHICS MODES (GFXTEXT.H, shared with NOTE16/NOTE32, included at the end) ---
+// The player is always 80x25 cells. On bigger screens it sits in the middle.
+int SCREEN_COLS = 80, SCREEN_ROWS = 25;
+int font_height = 16;
+int video_mode = 3;
+int stretch_on = 0; // graphics modes: the 80x25 cells are sized to fill the screen (end of this file)
+void stretch_setup();
+void stretch_flush();
+int origin_col = 0, origin_row = 0;
+extern int gfx_kind;       // 0 = text mode
+extern int gfx_w;
+int gfx_wanted = 0;        // From the /G switch: 0 = keep the mode, -1 = best standard mode, else mode number
+int gfx_no_high_chars = 0; // The font has no line-drawing characters (plain CGA)
+int gfx_parse_args(int argc, char* argv[]);
+int gfx_current_mode();
+int gfx_probe(int mode);
+void gfx_setup();
+void gfx_flush();
+void gfx_shutdown();
+void setup_screen();
+void refresh_screen();
+void clear_whole_screen();
 
 // --- FORWARD DECLARATIONS ---
 unsigned char make_color(unsigned char bg, unsigned char fg);
@@ -367,6 +394,7 @@ void load_config() {
             else if (sscanf(line, "setting_sel_color=%d", &val) == 1) setting_sel_color = val;
             else if (sscanf(line, "setting_crit_color=%d", &val) == 1) setting_crit_color = val;
             else if (sscanf(line, "custom_sample_rate=%d", &val) == 1) custom_sample_rate = val;
+            else if (sscanf(line, "esp_companion=%d", &val) == 1) comp_on = val;
             else if (sscanf(line, "custom_channels=%d", &val) == 1) custom_channels = val;
             else if (sscanf(line, "custom_buffer_size=%d", &val) == 1) custom_buffer_size = val;
             else if (sscanf(line, "pc_speaker_overdrive=%d", &val) == 1) pc_speaker_overdrive = val;
@@ -416,6 +444,7 @@ void save_config() {
         fprintf(f, "setting_crit_color=%d\n", setting_crit_color);
         fprintf(f, "custom_sample_rate=%d\n", custom_sample_rate);
         fprintf(f, "custom_channels=%d\n", custom_channels);
+        fprintf(f, "esp_companion=%d\n", comp_on);
         fprintf(f, "custom_buffer_size=%d\n", custom_buffer_size);
         fprintf(f, "pc_speaker_overdrive=%d\n", pc_speaker_overdrive);
         fprintf(f, "global_is_pc_speaker=%d\n", config_is_pc_speaker);
@@ -693,7 +722,7 @@ long parse_mp3_header(const char* filename, long *out_offset, int *out_channels)
                     if (sr_idx == 3) { fseek(file, -3, SEEK_CUR); continue; }
                     long rates_mpeg1[3] = {44100, 48000, 32000}; 
                     long rates_mpeg2[3] = {22050, 24000, 16000};
-                    long rate = (mpeg_v == 3) ? rates_mpeg1[sr_idx] : rates_mpeg2[sr_idx];
+                    long rate = (mpeg_v == 3) ? rates_mpeg1[sr_idx] : ((mpeg_v == 0) ? rates_mpeg2[sr_idx] / 2 : rates_mpeg2[sr_idx]); // 0 = MPEG 2.5
                     *out_channels = ((sync_buffer[3] >> 6) & 3) == 3 ? 1 : 2; 
                     fclose(file); return rate;
                 } else { fseek(file, -3, SEEK_CUR); }
@@ -1054,7 +1083,7 @@ void wait_vsync() {
 /* VRAM diffing engine */
 void set_char(int r, int c, char ch, unsigned char color) {
     // --- UNIVERSAL ANSI INTERCEPTOR ---
-    if (setting_ansi_mode == 0) {
+    if (setting_ansi_mode == 0 || gfx_no_high_chars) {
         unsigned char uc = (unsigned char)ch;
         switch(uc) {
             // Box drawing borders
@@ -1099,7 +1128,11 @@ void set_char(int r, int c, char ch, unsigned char color) {
     }
     // ----------------------------------
 
-    int offset = (r * 80 + c) * 2;
+    // Solid blocks carry a coloured background for the text-mode mouse pointer. In graphics modes
+    // it is not needed, and two-colour modes would take it for a selection and draw it black.
+    if (gfx_kind && (unsigned char)ch == 0xDB) color = (get_bg_color() & 0xF0) | (color & 0x0F);
+
+    int offset = ((r + origin_row) * SCREEN_COLS + c + origin_col) * 2;
     unsigned char curr_ch = _farpeekb(_dos_ds, video_address + offset);
     unsigned char curr_col = _farpeekb(_dos_ds, video_address + offset + 1);
     
@@ -1330,7 +1363,7 @@ void draw_player_btn2(int x, int w, const char* icon, unsigned char border_col, 
 }
 
 void init_ui(const char* filename) {
-    _setcursortype(_NOCURSOR); 
+    if (!gfx_kind) _setcursortype(_NOCURSOR); 
     unsigned char bg = get_bg_color();
     unsigned char ac = get_accent_color();
     force_ui_redraw = 1;
@@ -1421,9 +1454,59 @@ void init_ui(const char* filename) {
 }
 
 unsigned char mouse_arrow[16] = { 0x00, 0x00, 0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE, 0xFF, 0xFF, 0xF8, 0xEC, 0xCC, 0x86, 0x02 };
-void load_cursor_glyph() { __dpmi_regs regs; dosmemput(mouse_arrow, 16, __tb); regs.x.ax = 0x1100; regs.x.bx = 0x1000; regs.x.cx = 0x0001; regs.x.dx = CURSOR_CHAR; regs.x.es = __tb / 16; regs.x.bp = __tb & 15; __dpmi_int(0x10, &regs); }
-void show_mouse() { if (!has_mouse) return; union REGS regs; regs.x.ax = SHOW_MOUSE; int86(MOUSE_INT, &regs, &regs); }
-void hide_mouse() { if (!has_mouse) return; union REGS regs; regs.x.ax = HIDE_MOUSE; int86(MOUSE_INT, &regs, &regs); }
+unsigned char mouse_arrow88[8] = { 0x00, 0x80, 0xE0, 0xF8, 0xFE, 0xFF, 0xEC, 0x86 };
+void load_cursor_glyph() { 
+    if (gfx_kind) return; // Graphics modes draw the pointer themselves
+    int h = (font_height <= 8) ? 8 : 16;
+    __dpmi_regs regs; dosmemput(h == 8 ? mouse_arrow88 : mouse_arrow, h, __tb); 
+    regs.x.ax = 0x1100; regs.x.bx = h << 8; regs.x.cx = 0x0001; regs.x.dx = CURSOR_CHAR; 
+    regs.x.es = __tb / 16; regs.x.bp = __tb & 15; __dpmi_int(0x10, &regs); 
+}
+int pointer_visible = 0;
+void show_mouse() { if (!has_mouse) return; pointer_visible = 1; if (gfx_kind) return; union REGS regs; regs.x.ax = SHOW_MOUSE; int86(MOUSE_INT, &regs, &regs); }
+void hide_mouse() { if (!has_mouse) return; pointer_visible = 0; if (gfx_kind) return; union REGS regs; regs.x.ax = HIDE_MOUSE; int86(MOUSE_INT, &regs, &regs); }
+
+// Puts everything drawn so far on the screen. Only graphics modes need it.
+void refresh_screen() {
+    if (!gfx_kind) return;
+    int r = mouse_y + origin_row, c = mouse_x + origin_col;
+    int show = has_mouse && pointer_visible && r >= 0 && r < SCREEN_ROWS && c >= 0 && c < SCREEN_COLS;
+    unsigned long cell = video_address + (r * SCREEN_COLS + c) * 2;
+    unsigned char ch = 0, col = 0;
+    if (show) { // The pointer borrows the cell under it for this one refresh
+        ch = _farpeekb(_dos_ds, cell); col = _farpeekb(_dos_ds, cell + 1);
+        _farpokeb(_dos_ds, cell, CURSOR_CHAR); 
+        _farpokeb(_dos_ds, cell + 1, (col & 0xF0) | ((col >> 4) == 15 ? 0 : 15));
+    }
+    if (stretch_on) stretch_flush(); else gfx_flush();
+    if (show) { _farpokeb(_dos_ds, cell, ch); _farpokeb(_dos_ds, cell + 1, col); }
+}
+
+void clear_whole_screen() {
+    for (int i = 0; i < SCREEN_COLS * SCREEN_ROWS; i++) _farpokew(_dos_ds, video_address + i * 2, 0x0720);
+}
+
+// Called when the startup messages are done, right before the player appears
+void setup_screen() {
+    if (video_address == 0xB0000) return; // MDA / Hercules: always 80x25 text
+    
+    union REGS regs; regs.x.ax = 0x0F00; int86(0x10, &regs, &regs);
+    SCREEN_COLS = regs.h.ah; video_mode = regs.h.al & 0x7F;
+    SCREEN_ROWS = _farpeekb(_dos_ds, 0x484) + 1; if (SCREEN_ROWS < 25) SCREEN_ROWS = 25;
+    font_height = _farpeekb(_dos_ds, 0x485); if (font_height == 0) font_height = 16;
+    
+    // 320-wide modes only fit 40 letters across, the player needs 80: use the best standard mode instead
+    int mode = (gfx_wanted > 0) ? gfx_wanted : gfx_current_mode();
+    if (gfx_wanted >= 0 && gfx_probe(mode) == 1 && gfx_w < 640) gfx_wanted = -1;
+    gfx_setup();
+    stretch_setup();
+    if (gfx_kind) { atexit(gfx_shutdown); if (stretch_on) atexit(stretch_flush); }
+    
+    if (SCREEN_COLS < 80) { SCREEN_COLS = 80; } // 40-column text: same as before
+    origin_col = (SCREEN_COLS - 80) / 2; origin_row = (SCREEN_ROWS - 25) / 2;
+    if (gfx_kind || origin_col || origin_row) clear_whole_screen();
+}
+
 int init_mouse() {
     // CRITICAL: Prevent resetting the driver if it is already active!
     // This stops INT 33h from deleting our custom cursor graphics on song load.
@@ -1438,11 +1521,135 @@ int init_mouse() {
     union REGS regs; regs.x.ax = INIT_MOUSE; int86(MOUSE_INT, &regs, &regs); 
     if (regs.x.ax == 0xFFFF) { 
         load_cursor_glyph(); regs.x.ax = 0x000A; regs.x.bx = 0x0000; regs.x.cx = 0xF000; regs.x.dx = 0x0F00 | CURSOR_CHAR; 
-        int86(MOUSE_INT, &regs, &regs); show_mouse(); has_mouse = 1; return 1; 
+        int86(MOUSE_INT, &regs, &regs); 
+        if (gfx_kind || SCREEN_COLS != 80 || SCREEN_ROWS != 25) { // 8 mouse steps per cell on every screen
+            regs.x.ax = 0x0007; regs.x.cx = 0; regs.x.dx = SCREEN_COLS * 8 - 1; int86(MOUSE_INT, &regs, &regs);
+            regs.x.ax = 0x0008; regs.x.cx = 0; regs.x.dx = SCREEN_ROWS * 8 - 1; int86(MOUSE_INT, &regs, &regs);
+        }
+        has_mouse = 1; show_mouse(); return 1; 
     } 
     has_mouse = 0; return 0; 
 }
-void update_mouse() { if (!has_mouse) return; union REGS regs; regs.x.ax = GET_MOUSE_STATUS; int86(MOUSE_INT, &regs, &regs); mouse_x = regs.x.cx / 8; mouse_y = regs.x.dx / 8; mouse_left = (regs.x.bx & 1); mouse_right = (regs.x.bx & 2); }
+void update_mouse() { if (!has_mouse) return; union REGS regs; regs.x.ax = GET_MOUSE_STATUS; int86(MOUSE_INT, &regs, &regs); mouse_x = regs.x.cx / 8 - origin_col; mouse_y = regs.x.dx / 8 - origin_row; mouse_left = (regs.x.bx & 1); mouse_right = (regs.x.bx & 2); }
+
+// --- VISUALIZER ANALYSIS ENGINE ---
+// The bars used to be measured while the DMA buffer was being FILLED. That only happens once per
+// buffer half (every 186ms at 44.1kHz stereo, over a second at low rates), so they jumped and then
+// sagged. Now we ask the hardware which byte it is PLAYING and measure the audio right there.
+
+// Byte offset inside the playback buffer that is being heard right now
+int get_play_position() {
+    if (global_is_pc_speaker) return dma_play_pos % active_buffer_size;
+
+    int size = active_buffer_size, is_word_dma = (active_bitdepth == 16 && SB_HDMA >= 4);
+    int count_port, clear_port, chan = (active_bitdepth == 16) ? SB_HDMA : SB_DMA;
+    if (is_word_dma) { count_port = 0xC2 + (chan - 4) * 4; clear_port = 0xD8; }
+    else { count_port = chan * 2 + 1; clear_port = 0x0C; }
+
+    // The counter moves between the low and high byte reads: retry until two reads agree
+    int a = 0, b = 0;
+    for (int tries = 0; tries < 4; tries++) {
+        disable(); // The SB interrupt handler also uses the byte flip-flop
+        outportb(clear_port, 0);
+        a = inportb(count_port); a |= inportb(count_port) << 8;
+        b = inportb(count_port); b |= inportb(count_port) << 8;
+        enable();
+        if (a >= b && a - b < 64) break;
+    }
+    int left = (b + 1) & 0xFFFF; 
+    if (is_word_dma) left *= 2;
+
+    int pos;
+    if (!is_sb16 && !has_auto_init && interrupt_count > 0) // Single-cycle DMA is re-armed one half at a time
+        pos = ((interrupt_count & 1) ? size / 2 : 0) + size / 2 - left;
+    else pos = size - left;
+    pos %= size; if (pos < 0) pos += size;
+    return pos;
+}
+
+// Milliseconds of audio played since the last call. clock() is no use here: it only moves
+// every 55ms, and it stands still while the PC speaker engine owns the timer interrupt.
+int get_vis_elapsed_ms(int pos) {
+    static int last_pos = 0, remainder = 0, idle_calls = 0;
+    int bytes_per_sec = target_sample_rate * target_channels * (active_bitdepth / 8);
+    int moved = pos - last_pos; 
+    if (moved < 0) moved += active_buffer_size;
+    last_pos = pos;
+    if (moved == 0) return (++idle_calls > 20) ? 14 : 0; // Audio stopped: assume one 70Hz screen refresh
+    idle_calls = 0;
+    if (bytes_per_sec <= 0) return 14;
+    
+    remainder += moved;
+    int ms = (int)(((long long)remainder * 1000) / bytes_per_sec);
+    remainder -= (int)(((long long)ms * bytes_per_sec) / 1000);
+    return (ms > 100) ? 100 : ms;
+}
+
+// Copies the audio at the play position to left/right arrays as signed 16-bit samples
+int vis_left[VIS_WINDOW], vis_right[VIS_WINDOW];
+void grab_playing_audio(int pos) {
+    static unsigned char raw[VIS_WINDOW * 4];
+    int frame = target_channels * (active_bitdepth / 8);
+    int bytes = VIS_WINDOW * frame;
+    pos -= pos % frame;
+    int first = active_buffer_size - pos; if (first > bytes) first = bytes;
+    if (global_is_pc_speaker) {
+        memcpy(raw, pc_speaker_dma + pos, first);
+        if (first < bytes) memcpy(raw + first, pc_speaker_dma, bytes - first);
+    } else {
+        dosmemget(physical_addr + pos, first, raw);
+        if (first < bytes) dosmemget(physical_addr, bytes - first, raw + first);
+    }
+    short* raw16 = (short*)raw;
+    for (int i = 0; i < VIS_WINDOW; i++) {
+        int l = i * target_channels, r = l + target_channels - 1;
+        if (active_bitdepth == 16) { vis_left[i] = raw16[l]; vis_right[i] = raw16[r]; }
+        else { vis_left[i] = ((int)raw[l] - 128) * 256; vis_right[i] = ((int)raw[r] - 128) * 256; }
+    }
+}
+
+void measure_vu() {
+    int sum_l = 0, sum_r = 0;
+    for (int i = 0; i < VIS_WINDOW; i += 4) { sum_l += abs(vis_left[i]); sum_r += abs(vis_right[i]); }
+    vu_target[0] = ((sum_l / (VIS_WINDOW / 4)) * 5) / 2 * VISUALIZER_GLOBAL_BOOST;
+    vu_target[1] = ((sum_r / (VIS_WINDOW / 4)) * 5) / 2 * VISUALIZER_GLOBAL_BOOST;
+    for (int c = 0; c < 2; c++) if (vu_target[c] > 32767) vu_target[c] = 32767;
+}
+
+void measure_bands() {
+    static const int freqs[NUM_BANDS] = {73, 110, 176, 294, 441, 735, 1102, 2205, 4410, 8820};
+    static const int boosts[NUM_BANDS] = {1, 2, 2, 3, 4, 5, 7, 10, 15, 22};
+    for (int b = 0; b < NUM_BANDS; b++) {
+        // Correlate with a square wave and its quarter-period shifted twin
+        int p = ((target_sample_rate / freqs[b]) / 4) * 4; if (p < 4) p = 4;
+        if (p > VIS_WINDOW) p = VIS_WINDOW;
+        int hp = p / 2, limit = VIS_WINDOW - (VIS_WINDOW % p);
+        int real_part = 0, imag_part = 0, phase = 0, phase2 = p / 4;
+        for (int i = 0; i < limit; i += 2) {
+            int val = vis_left[i];
+            if (phase < hp) real_part += val; else real_part -= val;
+            if (phase2 < hp) imag_part += val; else imag_part -= val;
+            phase += 2; if (phase >= p) phase -= p; // Counters, no slow 486 divisions
+            phase2 += 2; if (phase2 >= p) phase2 -= p;
+        }
+        int amp = (abs(real_part) + abs(imag_part)) / (limit / 2) * boosts[b] * VISUALIZER_GLOBAL_BOOST;
+        band_target[b] = (amp > 32767) ? 32767 : amp;
+    }
+}
+
+// Moves a level towards its target by elapsed time, so the speed is the same on every PC.
+// Quick smooth rise, steady fall. The peak marker falls at half speed.
+void move_level(int* level, int* peak, int target, int ms, int fall_per_ms) {
+    if (target > *level) { 
+        int step = ((target - *level) * ms) / 40; 
+        if (step < 1) step = 1;
+        *level = (ms >= 40 || *level + step > target) ? target : *level + step; 
+    } else { 
+        *level -= fall_per_ms * ms; if (*level < target) *level = target; 
+    }
+    *peak -= (fall_per_ms * ms) / 2; 
+    if (*peak < *level) *peak = *level;
+}
 
 // --- UI DRAWING FUNCTIONS ---
 void draw_visualizer() {
@@ -1450,14 +1657,24 @@ void draw_visualizer() {
 
     // --- GLOBAL FPS CAP ---
     // If capped, we just exit. The VRAM engine holds the old frame perfectly!
-    static clock_t last_vis_time = 0;
-    if (vis_fps_cap > 0) {
-        clock_t now = clock();
-        clock_t limit = (vis_fps_cap == 1) ? (CLOCKS_PER_SEC / 30) : (CLOCKS_PER_SEC / 15);
-        if ((now - last_vis_time) < limit) return;
-        last_vis_time = now;
-    }
+    static int frame_ms = 0, measure_ms = 0;
+    int play_pos = get_play_position();
+    frame_ms += get_vis_elapsed_ms(play_pos);
+    int limit_ms = (vis_fps_cap == 1) ? 33 : ((vis_fps_cap == 2) ? 66 : 0);
+    if (frame_ms < limit_ms) return;
+    int ms = frame_ms; 
+    frame_ms = 0;
     // ----------------------
+
+    if (visualizer_mode == 1 || visualizer_mode == 2) {
+        // Measuring ~40 times a second is plenty and keeps the 486 free for audio
+        measure_ms += ms;
+        if (measure_ms >= 20) {
+            measure_ms = 0;
+            grab_playing_audio(play_pos);
+            if (visualizer_mode == 1) measure_bands(); else measure_vu();
+        }
+    }
 
     unsigned char bg = get_bg_color();
     unsigned char dim = get_dim_color();
@@ -1468,14 +1685,15 @@ void draw_visualizer() {
 
     if (visualizer_mode == 1) { // bars visualizer
         int max_val = 32768, max_height = 8, start_row = 14, start_col = 15, bar_spacing = 5; 
-        int drop_speed = (vis_bar_falloff == 0) ? 500 : ((vis_bar_falloff == 1) ? 1500 : 3500);
+        int fall_per_ms = (vis_bar_falloff == 0) ? 35 : ((vis_bar_falloff == 1) ? 105 : 245);
+        int use_halves = (vis_bar_style == 0 && setting_ansi_mode && !gfx_no_high_chars); // Half blocks double the bar resolution
         
         for (int i = 0; i < NUM_BANDS; i++) {
-            smoothed_spectrum[i] = (smoothed_spectrum[i] * 85 + spectrum_peaks[i] * 15) / 100;
-            spectrum_peaks[i] -= drop_speed; if (spectrum_peaks[i] < 0) spectrum_peaks[i] = 0;
+            move_level(&band_level[i], &band_peak[i], band_target[i], ms, fall_per_ms);
             
-            int height = (smoothed_spectrum[i] * max_height) / max_val; if (height > max_height) height = max_height;
-            int peak_h = (spectrum_peaks[i] * max_height) / max_val; if (peak_h > max_height) peak_h = max_height;
+            int halves = (band_level[i] * max_height * 2 + max_val / 2) / max_val; 
+            int height = halves / 2, half_row = (use_halves && (halves & 1)) ? height : -1;
+            int peak_h = (band_peak[i] * max_height) / max_val; 
             
             int col = start_col + (i * bar_spacing);
             for (int r = 0; r < max_height; r++) {
@@ -1508,11 +1726,18 @@ void draw_visualizer() {
                     set_char(draw_row, col+1, bar_char, color); 
                     set_char(draw_row, col+2, bar_char, color); 
                 } 
+                else if (r == half_row) {
+                    unsigned char half_color = setting_color ? ((bg & 0xF0) | fg) : ac;
+                    set_char(draw_row, col, 220, half_color); 
+                    set_char(draw_row, col+1, 220, half_color); 
+                    set_char(draw_row, col+2, 220, half_color); 
+                }
                 else if (vis_bar_peaks && r == peak_h && peak_h > 0) { 
-                    // Draw hovering peak cap (220 is the bottom-half block ▄)
-                    set_char(draw_row, col, 220, color); 
-                    set_char(draw_row, col+1, 220, color); 
-                    set_char(draw_row, col+2, 220, color); 
+                    // Draw hovering peak cap (220 is the bottom-half block)
+                    unsigned char cap_color = setting_color ? ((bg & 0xF0) | fg) : ac;
+                    set_char(draw_row, col, 220, cap_color); 
+                    set_char(draw_row, col+1, 220, cap_color); 
+                    set_char(draw_row, col+2, 220, cap_color); 
                 }
                 else { 
                     set_char(draw_row, col, ' ', bg); set_char(draw_row, col+1, ' ', bg); set_char(draw_row, col+2, ' ', bg); 
@@ -1522,17 +1747,11 @@ void draw_visualizer() {
     }
     else if (visualizer_mode == 2) { 
         int max_val = 32768, bar_width = 60;  
-        int drop_speed = (vis_vu_falloff == 0) ? 1000 : ((vis_vu_falloff == 1) ? 2500 : 5000);
+        int fall_per_ms = (vis_vu_falloff == 0) ? 70 : ((vis_vu_falloff == 1) ? 175 : 350);
+        for (int c = 0; c < 2; c++) move_level(&vu_level[c], &vu_peak[c], vu_target[c], ms, fall_per_ms);
         
-        smoothed_vu_left = (smoothed_vu_left * 80 + vu_left_peak * 20) / 100; smoothed_vu_right = (smoothed_vu_right * 80 + vu_right_peak * 20) / 100;
-        vu_left_peak -= drop_speed; if (vu_left_peak < 0) vu_left_peak = 0; 
-        vu_right_peak -= drop_speed; if (vu_right_peak < 0) vu_right_peak = 0;
-        
-        int left_h = (smoothed_vu_left * bar_width) / max_val; if (left_h > bar_width) left_h = bar_width;
-        int right_h = (smoothed_vu_right * bar_width) / max_val; if (right_h > bar_width) right_h = bar_width;
-        
-        int left_p = (vu_left_peak * bar_width) / max_val; if (left_p > bar_width) left_p = bar_width;
-        int right_p = (vu_right_peak * bar_width) / max_val; if (right_p > bar_width) right_p = bar_width;
+        int left_h = (vu_level[0] * bar_width + max_val / 2) / max_val, right_h = (vu_level[1] * bar_width + max_val / 2) / max_val;
+        int left_p = (vu_peak[0] * bar_width) / max_val, right_p = (vu_peak[1] * bar_width) / max_val;
         
         if (global_out_channels == 1) print_text(9, 7, "C [", bg); else print_text(9, 7, "L [", bg); 
         for (int i = 0; i < bar_width; i++) { 
@@ -1598,12 +1817,20 @@ void draw_visualizer() {
         print_fmt(13, 6, bg, "Channels    : %-13s", global_out_channels == 2 ? "Stereo" : "Mono"); 
         print_fmt(14, 6, color2, "Engine      : %-15s", global_is_pc_speaker ? "PC Speaker PWM" : "Sound Blaster");
         
+        static int had_companion = 0;
+        if (comp_active) {
+            char s[100]; comp_details(s);
+            print_fmt(15, 6, bg, "%-66s", s);
+            had_companion = 1;
+        } else if (had_companion) { print_fmt(15, 6, bg, "%-66s", ""); had_companion = 0; }
+        
         // --- DETAIL LEVEL TOGGLE ---
         if (vis_dbg_detail == 1) { 
             print_fmt(13, 40, bg, "Orig Rate : %-8d Hz", current_sample_rate); 
             
             char dbg_file_type[20];
             if (file_is_native_wav) strcpy(dbg_file_type, "WAV (Native)");
+            else if (comp_active) strcpy(dbg_file_type, "MP3 (Companion)");
             else if (global_is_486) strcpy(dbg_file_type, "WAV (Cache)");
             else strcpy(dbg_file_type, "MP3 (Stream)");
             
@@ -1819,7 +2046,7 @@ void draw_media_info() {
             } else if (file_is_native_wav) {
                 sprintf(info_lines[line_count++], " File Type:     WAV (Native PCM)");
             } else {
-                sprintf(info_lines[line_count++], " File Type:     %s", global_is_486 ? "WAV (Transcoded Cache)" : "MP3 (MPEG Audio)");
+                sprintf(info_lines[line_count++], " File Type:     %s", comp_active ? "MP3 (decoded by the ESP-Companion)" : (global_is_486 ? "WAV (Transcoded Cache)" : "MP3 (MPEG Audio)"));
             }
             const char* b_name = get_basename(app_filename);
             int name_len = strlen(b_name);
@@ -2613,15 +2840,13 @@ void draw_menu() {
         
         int temp_hover = -1;
         if (active_menu == 1) { 
-            if (mouse_x >= 1 && mouse_x <= 16) {
-                if (mouse_y == 3) temp_hover = 0;
-                else if (mouse_y == 4) temp_hover = 1;
-                else if (mouse_y == 5) temp_hover = 2; // Media Info
-                else if (mouse_y == 6) temp_hover = 3; // Shifted Settings
-                else if (mouse_y == 8) temp_hover = 4; // Shifted Exit
-                else if (mouse_y == 0 || mouse_y == 1 || mouse_y == 2 || mouse_y == 9) temp_hover = 17;
+            if (mouse_x >= 1 && mouse_x <= 27) {
+                if (mouse_y >= 3 && mouse_y <= 6) temp_hover = mouse_y - 3; // Open, Playlist, Media Info, Settings
+                else if (mouse_y == 8) temp_hover = 4; // ESP-Companion
+                else if (mouse_y == 10) temp_hover = 5; // Exit
+                else if (mouse_y == 0 || mouse_y == 1 || mouse_y == 2 || mouse_y == 11) temp_hover = 17;
             }
-            else if(mouse_x == 0 || mouse_x == 17) temp_hover = 17;
+            else if(mouse_x == 0 || mouse_x == 28) temp_hover = 17;
         } 
         else if (active_menu == 2) { 
             if (mouse_x >= 8 && mouse_x <= 32) {
@@ -2678,51 +2903,16 @@ void draw_menu() {
 
     if (active_menu == 1) { 
         if (menu_just_opened) {
-            set_char(2, 0, 0xC3, mnu_color); set_char(2, 17, 0xC2, mnu_color); print_text(1, 1, " File ", hl_color); 
-            for (int i = 0; i < 8; i++) print_text(2 + i, 0, file_menu[i], mnu_color);
+            print_text(1, 1, " File ", hl_color); 
+            for (int i = 0; i < 10; i++) print_text(2 + i, 0, file_menu[i], mnu_color);
         }
-        
-        if (active_menu_hover == 0){
-            print_text(3, 1, " Open File     ", (active_menu_hover == 0) ? hl_color : mnu_color);
-            print_text(4, 1, " Open Playlist ",mnu_color);
-            print_text(5, 1, " Media Info    ",mnu_color);
-            print_text(6, 1, " Settings      ",mnu_color);
-            print_text(8, 1, " Exit          ",mnu_color);
-        }
-        else if (active_menu_hover == 1){
-            print_text(3, 1, " Open File     ",mnu_color);
-            print_text(4, 1, " Open Playlist ", (active_menu_hover == 1) ? hl_color : mnu_color);
-            print_text(5, 1, " Media Info    ",mnu_color);
-            print_text(6, 1, " Settings      ",mnu_color);
-            print_text(8, 1, " Exit          ",mnu_color);
-        }
-        else if (active_menu_hover == 2){
-            print_text(3, 1, " Open File     ",mnu_color);
-            print_text(4, 1, " Open Playlist ",mnu_color);
-            print_text(5, 1, " Media Info    ", (active_menu_hover == 2) ? hl_color : mnu_color);
-            print_text(6, 1, " Settings      ",mnu_color);
-            print_text(8, 1, " Exit          ",mnu_color);
-        }
-        else if (active_menu_hover == 3){
-            print_text(3, 1, " Open File     ",mnu_color);
-            print_text(4, 1, " Open Playlist ",mnu_color);
-            print_text(5, 1, " Media Info    ",mnu_color);
-            print_text(6, 1, " Settings      ", (active_menu_hover == 3) ? hl_color : mnu_color);
-            print_text(8, 1, " Exit          ",mnu_color);
-        }
-        else if (active_menu_hover == 4){
-            print_text(3, 1, " Open File     ",mnu_color);
-            print_text(4, 1, " Open Playlist ",mnu_color);
-            print_text(5, 1, " Media Info    ",mnu_color);
-            print_text(6, 1, " Settings      ",mnu_color);
-            print_text(8, 1, " Exit          ", (active_menu_hover == 4) ? cr_color : mnu_color);
-        }
-        else if (active_menu_hover == 17){
-            print_text(3, 1, " Open File     ",mnu_color);
-            print_text(4, 1, " Open Playlist ",mnu_color);
-            print_text(5, 1, " Media Info    ",mnu_color);
-            print_text(6, 1, " Settings      ",mnu_color);
-            print_text(8, 1, " Exit          ",mnu_color);
+        // Rows 3-6, ESP-Companion on 8, Exit on 10; the text between the borders comes from file_menu
+        for (int i = 0; i < 6; i++) {
+            int row = (i < 4) ? 3 + i : ((i == 4) ? 8 : 10);
+            char item[28];
+            memcpy(item, file_menu[row - 2] + 1, 27); item[27] = '\0';
+            if (i == 4) item[25] = !comp_on ? ' ' : (setting_ansi_mode == 1 ? '\xFB' : 'V'); // check mark
+            print_text(row, 1, item, (active_menu_hover != i) ? mnu_color : ((i == 5) ? cr_color : hl_color));
         }
     }
     else if (active_menu == 2) { 
@@ -2830,7 +3020,7 @@ void draw_menu() {
     if (has_mouse) show_mouse();
 }
 
-void load_new_file_from_browser(const char* filepath) {
+void load_song(const char* filepath) {
     if (has_mouse) hide_mouse();
     is_paused = 1; if (ui_view != 3) ui_view = 0; force_ui_redraw = 1; visualizer_mode = 3; clear_inner_ui();
 
@@ -2841,8 +3031,9 @@ void load_new_file_from_browser(const char* filepath) {
     } else if (found_idx != -1) queue_current = found_idx;
     
     strncpy(app_filename, filepath, 511); app_filename[511] = '\0';
-    init_ui(app_filename); draw_visualizer(); if (has_mouse) show_mouse();
+    init_ui(app_filename); draw_visualizer(); if (has_mouse) show_mouse(); refresh_screen();
 
+    comp_stop();
     if (active_audio_file) { fclose(active_audio_file); active_audio_file = NULL; }
     close_audio_engine(); // MUST free DOS memory and unhook interrupts before loading a new song!
     
@@ -2888,9 +3079,16 @@ void load_new_file_from_browser(const char* filepath) {
     file_size = total_mp3_size; // Redundant fseek removed!
     if (start_off > file_size) start_off = 0; 
     
+    // The rate of the song before (a WAV, or one from the companion) does not count for this one
+    if (!file_is_native_wav && !global_is_486 && !global_is_pc_speaker) {
+        comp_pick_output(44100, &target_sample_rate, &target_channels);
+        resample_step = ((unsigned long long)current_sample_rate << 16) / target_sample_rate;
+    }
+    comp_begin_song();
+    
     // Force High-Res WAVs to generate an offline cache file ONLY if PC Speaker is active!
     int needs_wav_downsample = file_is_native_wav && (current_sample_rate != target_sample_rate || current_channels != target_channels || current_bitdepth != active_bitdepth);
-    if (global_is_486 && (!file_is_native_wav || (global_is_pc_speaker && needs_wav_downsample))) {
+    if (!comp_active && global_is_486 && (!file_is_native_wav || (global_is_pc_speaker && needs_wav_downsample))) {
         int conversion_success = 0, active_divisor = CONF_486_DIVISOR;
         while (!conversion_success && active_divisor <= 4) {
             if (!global_is_pc_speaker && custom_sample_rate == 0) { 
@@ -3002,7 +3200,7 @@ void load_new_file_from_browser(const char* filepath) {
                         if (has_mouse) hide_mouse();
                         print_fmt(17, 65, get_accent_color(), "%3d%%", percent);
                         if (has_mouse) show_mouse();
-                        last_drawn_percent = percent;
+                        refresh_screen(); last_drawn_percent = percent;
                     }
                     // ---------------------------
                 }
@@ -3040,13 +3238,14 @@ void load_new_file_from_browser(const char* filepath) {
             if (has_mouse) hide_mouse(); 
             print_fmt(17, 6, get_accent_color(), "[ 486 OPTIMIZATION: File is already WAV. Bypassing transcoder! ]"); 
             if (has_mouse) show_mouse();
+            refresh_screen();
             delay(800); // Give the user a moment to see the confirmation!
         }
         
         // Mount the MP3 file for streaming playback!
         active_audio_file = mp3_file;
         fseek(active_audio_file, start_off, SEEK_SET);
-        stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file);
+        stream_bytes = safe_disk_read(stream_buffer, 1, comp_active ? 65536 : STREAM_BUFFER_SIZE, active_audio_file);
         current_ram_ptr = stream_buffer;
         
         if (!file_is_native_wav) {
@@ -3110,6 +3309,17 @@ void load_new_file_from_browser(const char* filepath) {
     refill_request = 0; interrupt_count = 0; // Clear stale hardware signals!
     
     is_paused = 0; strcpy(browser_status_msg, ""); 
+    if (has_mouse) show_mouse();
+}
+
+// Loading shows the Debug Info screen; afterwards the visualizer the user chose comes back
+void load_new_file_from_browser(const char* filepath) {
+    int chosen_visualizer = visualizer_mode;
+    load_song(filepath);
+    visualizer_mode = chosen_visualizer;
+    if (has_mouse) hide_mouse();
+    if (ui_view == 0) clear_inner_ui();
+    init_ui(app_filename);
     if (has_mouse) show_mouse();
 }
 
@@ -3314,6 +3524,7 @@ void update_ui(int current_sec, int total_sec) {
             force_ui_redraw = 0;
         }
         
+        int status_again = (last_sec == -1);
         // Progress Bar
         if (current_sec != last_sec || total_sec != last_tot) {
             int mouse_in_prog = (has_mouse && mouse_y == 19);
@@ -3367,6 +3578,17 @@ void update_ui(int current_sec, int total_sec) {
 
         if (active_menu == 0) {
             draw_visualizer();
+            // What the companion is doing, on the free line under the visualizer
+            if (ui_view == 0) {
+                static char shown[80] = "";
+                char now[80]; comp_status(now);
+                if (strcmp(now, shown) != 0 || (now[0] && status_again)) {
+                    if (has_mouse && mouse_y == 17) hide_mouse();
+                    print_fmt(17, 2, ac, "%-74s", now);
+                    if (has_mouse && mouse_y == 17) show_mouse();
+                    strcpy(shown, now);
+                }
+            }
         }
 
 
@@ -3508,7 +3730,7 @@ int init_audio_engine(){
             
             if (active_bitdepth == 16) {
                 unsigned int block_size = ((active_buffer_size / 2) / 2) - 1; 
-                int dsp_cmd = (target_channels == 2) ? 0xB6 : 0xC6; // 16-bit Auto-Init
+                int dsp_cmd = 0xB6; // 16-bit Auto-Init (0xC6 is the 8-bit command: mono files stayed silent!)
                 int dsp_mode = (target_channels == 2) ? 0x30 : 0x10; 
                 write_dsp(dsp_cmd); write_dsp(dsp_mode); write_dsp((unsigned char)(block_size & 0xFF)); write_dsp((unsigned char)((block_size >> 8) & 0xFF));
             } else {
@@ -3594,7 +3816,73 @@ void close_audio_engine() {
     if (pcm_ram_cache) { free(pcm_ram_cache); pcm_ram_cache = NULL; }
 }
 
+// True when the WAV matches the sound card exactly and is read straight from the disk
+int is_direct_play() {
+    return file_is_native_wav && !global_is_pc_speaker && 
+           (current_sample_rate == target_sample_rate) && 
+           (current_channels == target_channels) && 
+           (current_bitdepth == active_bitdepth);
+}
+
+// --- ONE SEEK FOR EVERY FILE TYPE ---
+void seek_audio(float pct) {
+    if (!active_audio_file) return;
+    if (pct < 0.0f) pct = 0.0f; if (pct > 1.0f) pct = 1.0f;
+    
+    long track_len = file_is_native_wav ? wav_data_size : (file_size - start_off); 
+    long target_byte = (long)((double)track_len * pct); 
+    if (file_is_native_wav) {
+        int bps = current_channels * (current_bitdepth / 8);
+        if (bps > 0) target_byte -= (target_byte % bps); // Safe memory alignment!
+    }
+    if (comp_active) {
+        comp_seek(target_byte);
+        ui_total_samples_played = (unsigned long)((double)ui_total_seconds * target_sample_rate * pct);
+        pcm_leftover_bytes = 0; force_ui_redraw = 1;
+        return;
+    }
+    fseek(active_audio_file, start_off + target_byte, SEEK_SET); 
+    
+    // Direct Play reads from the file position itself. Filling the 5MB buffer would move it 
+    // and the song would skip ahead!
+    if (!is_direct_play()) {
+        stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file); 
+        current_ram_ptr = stream_buffer; 
+        if (!file_is_native_wav) mp3dec_init(&mp3d); 
+    }
+    ui_total_samples_played = (unsigned long)((double)ui_total_seconds * target_sample_rate * pct);
+    resample_pos = 0; pcm_leftover_bytes = 0; force_ui_redraw = 1; 
+}
+
+// File menu. Switched on: the song playing now moves to the companion, at the same place
+void toggle_companion() {
+    comp_on = !comp_on;
+    long off = 0, bytes = 0; int ch, bits;
+    int is_mp3 = has_active_file && active_audio_file && !parse_wav_header(app_filename, &off, &ch, &bits, &bytes);
+    float pct = (ui_total_seconds > 0 && target_sample_rate > 0) ? (float)ui_total_samples_played / target_sample_rate / ui_total_seconds : 0.0f;
+    if (comp_on) {
+        int here = global_is_pc_speaker ? 3 : comp_present();
+        if (here == 3) comp_say("On, but it needs the Sound Blaster (Audio menu)");
+        else if (here) comp_say(here == 1 ? "On, but no ESP-Companion found (load ESPTSR and ESPLPT)" : "On, but the parallel link is not up (ESPLPT)");
+        else if (is_mp3) {
+            int was_paused = is_paused;
+            load_new_file_from_browser(app_filename);
+            if (pct > 0.0f && has_active_file) seek_audio(pct);
+            is_paused = was_paused;
+        }
+        else comp_say("ESP-Companion processing is on: it decodes your MP3 files");
+    }
+    else if (comp_active && global_is_486) comp_say("ESP-Companion processing is off from the next song");
+    else {
+        if (comp_active) { comp_stop(); seek_audio(pct); }
+        comp_say("ESP-Companion processing is off");
+    }
+}
+
+void seek_to_second(int sec) { if (ui_total_seconds > 0) seek_audio((float)sec / (float)ui_total_seconds); }
+
 int main(int argc, char* argv[]) {
+    argc = gfx_parse_args(argc, argv);
     load_config(); 
 
     char* blaster_env = getenv("BLASTER");
@@ -3644,13 +3932,36 @@ int main(int argc, char* argv[]) {
     calibrate_vsync(is_mda);
 
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "-486") == 0 || strcmp(argv[i], "/486") == 0) global_is_486 = 1;
-        else if (strcmp(argv[i], "-speaker") == 0 || strcmp(argv[i], "/speaker") == 0){ 
+        if (stricmp(argv[i], "-486") == 0 || stricmp(argv[i], "/486") == 0) global_is_486 = 1;
+        else if (stricmp(argv[i], "-esp") == 0 || stricmp(argv[i], "/esp") == 0) comp_on = 1;
+        else if (stricmp(argv[i], "-speaker") == 0 || stricmp(argv[i], "/speaker") == 0){ 
             global_is_pc_speaker = 1;
             config_is_pc_speaker = 1;
         }
-        else if (strcmp(argv[i], "-rate") == 0 || strcmp(argv[i], "/rate") == 0) { if (i + 1 < argc) { custom_sample_rate = atoi(argv[i+1]); i++; } } 
-        else { strncpy(app_filename, argv[i], 511); app_filename[511] = '\0'; has_active_file = 1; }
+        else if (stricmp(argv[i], "-rate") == 0 || stricmp(argv[i], "/rate") == 0) { if (i + 1 < argc) { custom_sample_rate = atoi(argv[i+1]); i++; } } 
+        else if (strcmp(argv[i], "/?") == 0 || strcmp(argv[i], "-?") == 0) {
+            printf("MUSIC [files or playlists] [switches]\n\n"
+                   "  MUSIC SONG.MP3          play one song\n"
+                   "  MUSIC *.MP3 MIX.M3U     play several, one after another\n\n"
+                   "  /G        run in the best standard graphics mode\n"
+                   "  /G:103    run in that graphics mode (hex number)\n"
+                   "  /486      convert MP3 to WAV first, for slow PCs\n"
+                   "  /ESP      the ESP32 companion decodes the MP3 (ESPTSR + ESPLPT)\n"
+                   "  /SPEAKER  play through the PC speaker\n"
+                   "  /RATE n   output sample rate, for example /RATE 22050\n");
+            return 0;
+        }
+        else if (ends_with_ignore_case(argv[i], ".m3u")) load_playlist_m3u(argv[i], 1);
+        else if (queue_count < MAX_QUEUE) { // Every file joins the playlist
+            strncpy(queue_paths[queue_count], argv[i], 511); queue_paths[queue_count][511] = '\0';
+            strncpy(queue_displays[queue_count], get_basename(argv[i]), 63); queue_displays[queue_count][63] = '\0';
+            queue_count++;
+        }
+    }
+
+    if (queue_count > 0) { // The first one starts
+        queue_current = 0; ui_view = 0;
+        strncpy(app_filename, queue_paths[0], 511); app_filename[511] = '\0'; has_active_file = 1;
     }
 
     if (has_active_file && strcmp(app_filename, "No File") != 0) {
@@ -3718,10 +4029,11 @@ int main(int argc, char* argv[]) {
     if (has_active_file) {
         FILE *mp3_file = fopen(app_filename, "rb"); if (!mp3_file) return 1;
         fseek(mp3_file, 0, SEEK_END); file_size = ftell(mp3_file); if (start_off > file_size) start_off = 0;
+        comp_begin_song();
         
         // Force High-Res WAVs to generate an offline cache file ONLY if PC Speaker is active!
         int needs_wav_downsample = file_is_native_wav && (current_sample_rate != target_sample_rate || current_channels != target_channels || current_bitdepth != active_bitdepth);
-        if (global_is_486 && (!file_is_native_wav || (global_is_pc_speaker && needs_wav_downsample))) { 
+        if (!comp_active && global_is_486 && (!file_is_native_wav || (global_is_pc_speaker && needs_wav_downsample))) { 
             int conversion_success = 0, active_divisor = CONF_486_DIVISOR;
             while (!conversion_success && active_divisor <= 4) {
                 if (!global_is_pc_speaker && custom_sample_rate == 0) { 
@@ -3861,7 +4173,7 @@ int main(int argc, char* argv[]) {
             
             active_audio_file = mp3_file; 
             fseek(active_audio_file, start_off, SEEK_SET);
-            stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file); 
+            stream_bytes = safe_disk_read(stream_buffer, 1, comp_active ? 65536 : STREAM_BUFFER_SIZE, active_audio_file); 
             current_ram_ptr = stream_buffer;
             
             if (!file_is_native_wav) { // <-- 2. PROTECT THE MP3 METADATA PARSER!
@@ -3912,6 +4224,7 @@ int main(int argc, char* argv[]) {
         fseek(active_audio_file, start_off, SEEK_SET); 
     }
 
+    setup_screen();
     if(init_audio_engine()) return 1;
 
     int keep_playing = 1, pcm_leftover_offset = 0, prev_mouse_left = 0, prev_mouse_right = 0;
@@ -3932,6 +4245,7 @@ int main(int argc, char* argv[]) {
             else { 
                 queue_current = -1;
                 has_active_file = 0;
+                comp_stop();
                 if (active_audio_file) { fclose(active_audio_file); active_audio_file = NULL; }
                 strcpy(app_filename, "No File");
                 ui_total_seconds = 0;
@@ -3966,12 +4280,9 @@ int main(int argc, char* argv[]) {
             browser_save_mode = 0; 
         }
 
+        comp_pump();
+
         if (refill_request > 0) {
-            if (next_vu_left_peak > vu_left_peak) vu_left_peak = next_vu_left_peak; if (next_vu_right_peak > vu_right_peak) vu_right_peak = next_vu_right_peak; next_vu_left_peak = 0; next_vu_right_peak = 0;
-            for (int i = 0; i < NUM_BANDS; i++) { 
-                if (next_spectrum_peaks[i] > spectrum_peaks[i]) spectrum_peaks[i] = next_spectrum_peaks[i]; 
-                next_spectrum_peaks[i] = 0; 
-            }
             int half = refill_request - 1; 
             refill_request = 0; 
             int fill_idx = half * (active_buffer_size / 2); 
@@ -3987,25 +4298,40 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             
+            // --- SOUND FROM THE COMPANION ---
+            if (comp_active) {
+                int got = comp_take(pcm_leftover_buffer, (end_idx - fill_idx > (int)sizeof(pcm_leftover_buffer)) ? sizeof(pcm_leftover_buffer) : end_idx - fill_idx);
+                int over = (got == 0 && comp_finished());
+                if (over && is_looping) { seek_audio(0.0f); over = 0; }
+                if (got == 0) { // silence while it loads, and after the last sound
+                    got = (end_idx - fill_idx > (int)sizeof(pcm_leftover_buffer)) ? sizeof(pcm_leftover_buffer) : end_idx - fill_idx;
+                    memset(pcm_leftover_buffer, (active_bitdepth == 8) ? 128 : 0, got);
+                }
+                if (global_is_pc_speaker) memcpy(pc_speaker_dma + fill_idx, pcm_leftover_buffer, got);
+                else dosmemput(pcm_leftover_buffer, got, physical_addr + fill_idx);
+                fill_idx += got;
+                if (over) { advance_playlist = 1; break; }
+                continue;
+            }
+            
             // --- THE DIRECT DMA PIPELINE ---
             // If the file is a native WAV and perfectly matches the Sound Blaster's 
             // hardware configuration, BYPASS the 5MB macro-chunking RAM buffer!
             // Stream small chunks directly from the disk to the DMA buffer!
-            int can_direct_play = file_is_native_wav && !global_is_pc_speaker && 
-                                  (current_sample_rate == target_sample_rate) && 
-                                  (current_channels == target_channels) && 
-                                  (current_bitdepth == active_bitdepth);
+            int can_direct_play = is_direct_play();
 
             if (can_direct_play) {
                 int bytes_to_copy = end_idx - fill_idx;
-                    if (bytes_to_copy > 0) {
+                // Stop at the end of the sound data: tags stored after it would play as noise!
+                if (wav_data_size > 0) {
+                    long data_left = start_off + wav_data_size - ftell(active_audio_file);
+                    if (data_left < bytes_to_copy) bytes_to_copy = (data_left > 0) ? data_left : 0;
+                }
+                    {
                         // --- FIX: READ INTO THE MASSIVE 64KB STREAM BUFFER, NOT PCM_TEMP! ---
                         int read_bytes = fread(stream_buffer, 1, bytes_to_copy, active_audio_file);
-                        if (read_bytes <= 0) { if (is_looping) { fseek(active_audio_file, 44, SEEK_SET); ui_total_samples_played = 0; continue; } else { advance_playlist = 1; break; } }
+                        if (read_bytes <= 0) { if (is_looping) { fseek(active_audio_file, start_off, SEEK_SET); ui_total_samples_played = 0; continue; } else { advance_playlist = 1; break; } }
                         frames_decoded++; short* wav_pcm = (short*)stream_buffer; int num_samples = read_bytes / (target_channels * (active_bitdepth / 8)); 
-                        
-                        if (visualizer_mode == 2 && ui_view == 0) { long sum_l = 0, sum_r = 0; int count = 0; if (active_bitdepth == 16) { for (int i = 0; i < num_samples; i += 4) { sum_l += abs(wav_pcm[i * target_channels]); if (target_channels == 2) sum_r += abs(wav_pcm[i * target_channels + 1]); count++; } } else { unsigned char* wav_pcm_8 = (unsigned char*)stream_buffer; for (int i = 0; i < num_samples; i += 4) { sum_l += abs((int)wav_pcm_8[i * target_channels] - 128); if (target_channels == 2) sum_r += abs((int)wav_pcm_8[i * target_channels + 1] - 128); count++; } } if (count > 0) { long l = ((sum_l / count) * 5) / 2; l *= VISUALIZER_GLOBAL_BOOST; if (active_bitdepth == 8) l *= 256; if (l > 32767) l = 32767; if (l > next_vu_left_peak) next_vu_left_peak = l; if (target_channels == 2) { long r = ((sum_r / count) * 5) / 2; r *= VISUALIZER_GLOBAL_BOOST; if (active_bitdepth == 8) r *= 256; if (r > 32767) r = 32767; if (r > next_vu_right_peak) next_vu_right_peak = r; } else { next_vu_right_peak = next_vu_left_peak; } } } 
-                        else if (visualizer_mode == 1 && ui_view == 0) { int freqs[NUM_BANDS] = {73, 110, 176, 294, 441, 735, 1102, 2205, 4410, 8820}; int boosts[NUM_BANDS] = {1, 2, 2, 3, 4, 5, 7, 10, 15, 22}; int max_limit = num_samples; if (max_limit > 1024) max_limit = 1024; for (int b = 0; b < NUM_BANDS; b++) { long real_part = 0, imag_part = 0; int p = target_sample_rate / freqs[b]; p = (p / 4) * 4; if (p < 4) p = 4; int hp = p / 2, qp = p / 4; int actual_limit = max_limit - (max_limit % p); if (actual_limit < p) actual_limit = p; int loop_count = actual_limit / 2; if (loop_count == 0) loop_count = 1; for (int i = 0; i < actual_limit; i += 2) { int val = 0; if (active_bitdepth == 16) val = wav_pcm[i * target_channels]; else val = ((int)((unsigned char*)stream_buffer)[i * target_channels] - 128) * 256; int phase = i % p; if (phase < hp) real_part += val; else real_part -= val; int phase2 = (phase + qp) % p; if (phase2 < hp) imag_part += val; else imag_part -= val; } long amp = (abs(real_part) + abs(imag_part)) / loop_count; amp *= boosts[b]; amp *= VISUALIZER_GLOBAL_BOOST; if (amp > 32767) amp = 32767; if (amp > next_spectrum_peaks[b]) next_spectrum_peaks[b] = amp; } }
                         
                         if (global_is_pc_speaker) memcpy(pc_speaker_dma + fill_idx, stream_buffer, read_bytes); 
                         else dosmemput(stream_buffer, read_bytes, physical_addr + fill_idx); 
@@ -4070,7 +4396,6 @@ int main(int argc, char* argv[]) {
                                     out_samples = 0; while ((resample_pos >> 16) < samples) { int src_idx = resample_pos >> 16; unsigned int frac = resample_pos & 0xFFFF; if (src_idx >= samples - 1) { if (target_channels == 2 && current_channels == 2) { resampled_temp[out_samples*2] = pcm_temp[src_idx*2]; resampled_temp[out_samples*2+1] = pcm_temp[src_idx*2+1]; } else if (target_channels == 1 && current_channels == 2) { resampled_temp[out_samples] = (pcm_temp[src_idx*2] >> 1) + (pcm_temp[src_idx*2+1] >> 1); } else if (target_channels == 2 && current_channels == 1) { resampled_temp[out_samples*2] = pcm_temp[src_idx]; resampled_temp[out_samples*2+1] = pcm_temp[src_idx]; } else { resampled_temp[out_samples] = pcm_temp[src_idx]; } } else { if (target_channels == 2 && current_channels == 2) { int L0=pcm_temp[src_idx*2], L1=pcm_temp[src_idx*2+2], R0=pcm_temp[src_idx*2+1], R1=pcm_temp[src_idx*2+3]; resampled_temp[out_samples*2] = L0 + (((L1 - L0) * (int)frac) >> 16); resampled_temp[out_samples*2+1] = R0 + (((R1 - R0) * (int)frac) >> 16); } else if (target_channels == 1 && current_channels == 2) { int L0=pcm_temp[src_idx*2], L1=pcm_temp[src_idx*2+2], R0=pcm_temp[src_idx*2+1], R1=pcm_temp[src_idx*2+3]; int M0=(L0>>1)+(R0>>1), M1=(L1>>1)+(R1>>1); resampled_temp[out_samples] = M0 + (((M1 - M0) * (int)frac) >> 16); } else if (target_channels == 2 && current_channels == 1) { int S0=pcm_temp[src_idx], S1=pcm_temp[src_idx+1]; int val = S0 + (((S1 - S0) * (int)frac) >> 16); resampled_temp[out_samples*2] = val; resampled_temp[out_samples*2+1] = val; } else { int S0=pcm_temp[src_idx], S1=pcm_temp[src_idx+1]; resampled_temp[out_samples] = S0 + (((S1 - S0) * (int)frac) >> 16); } } out_samples++; resample_pos += resample_step; } resample_pos -= (samples << 16); final_pcm_ptr = resampled_temp; 
                                 }
                             }
-                            if (out_samples > 0) { if (visualizer_mode == 2 && ui_view == 0) { long sum_l = 0, sum_r = 0; int count = 0; for (int i = 0; i < out_samples; i += 4) { sum_l += abs(final_pcm_ptr[i * target_channels]); if (target_channels == 2) sum_r += abs(final_pcm_ptr[i * target_channels + 1]); count++; } if (count > 0) { long l = ((sum_l / count) * 5) / 2; l *= VISUALIZER_GLOBAL_BOOST; if (l > 32767) l = 32767; if (l > next_vu_left_peak) next_vu_left_peak = l; if (target_channels == 2) { long r = ((sum_r / count) * 5) / 2; r *= VISUALIZER_GLOBAL_BOOST; if (active_bitdepth == 8) r *= 256; if (r > 32767) r = 32767; if (r > next_vu_right_peak) next_vu_right_peak = r; } else next_vu_right_peak = next_vu_left_peak; } } else if (visualizer_mode == 1 && ui_view == 0) { int freqs[NUM_BANDS] = {73, 110, 176, 294, 441, 735, 1102, 2205, 4410, 8820}; int boosts[NUM_BANDS] = {1, 2, 2, 3, 4, 5, 7, 10, 15, 22}; int max_limit = out_samples; if (max_limit > 1024) max_limit = 1024; for (int b = 0; b < NUM_BANDS; b++) { long real_part = 0, imag_part = 0; int p = target_sample_rate / freqs[b]; p = (p / 4) * 4; if (p < 4) p = 4; int hp = p / 2, qp = p / 4; int actual_limit = max_limit - (max_limit % p); if (actual_limit < p) actual_limit = p; int loop_count = actual_limit / 2; if (loop_count == 0) loop_count = 1; for (int i = 0; i < actual_limit; i += 2) { int val = final_pcm_ptr[i * target_channels]; int phase = i % p; if (phase < hp) real_part += val; else real_part -= val; int phase2 = (phase + qp) % p; if (phase2 < hp) imag_part += val; else imag_part -= val; } long amp = (abs(real_part) + abs(imag_part)) / loop_count; amp *= boosts[b]; amp *= VISUALIZER_GLOBAL_BOOST; if (amp > 32767) amp = 32767; if (amp > next_spectrum_peaks[b]) next_spectrum_peaks[b] = amp; } } }
                             int final_total_samples = out_samples * target_channels; 
                             if (active_bitdepth == 8) { 
                                 for (int i = 0; i < final_total_samples; i++) 
@@ -4086,13 +4411,14 @@ int main(int argc, char* argv[]) {
                 } 
             }
         } 
-        else { 
+        else if (!comp_busy) { 
             wait_vsync(); 
         }
         
         int ui_current_sec = target_sample_rate > 0 ? ui_total_samples_played / target_sample_rate : 0;
         update_ui(ui_current_sec, ui_total_seconds); 
         update_mouse(); 
+        refresh_screen();
         
         if (kbhit()) { //keyboard handler
             int c = getch(); 
@@ -4120,11 +4446,11 @@ int main(int argc, char* argv[]) {
                 else if (active_menu != 0) {
                     if (ext == 72) { // Up Arrow
                         if (active_menu_hover > 0) active_menu_hover--;
-                        else active_menu_hover = (active_menu == 1) ? 4 : ((active_menu == 2) ? 5 : 3); // Wrap around to bottom
+                        else active_menu_hover = (active_menu == 1) ? 5 : ((active_menu == 2) ? 5 : 3); // Wrap around to bottom
                         force_ui_redraw = 1;
                     }
                     else if (ext == 80) { // Down Arrow
-                        int max_hover = (active_menu == 1) ? 4 : ((active_menu == 2) ? 5 : 3);
+                        int max_hover = (active_menu == 1) ? 5 : ((active_menu == 2) ? 5 : 3);
                         if (active_menu_hover < max_hover) active_menu_hover++;
                         else active_menu_hover = 0; // Wrap around to top
                         force_ui_redraw = 1;
@@ -4164,7 +4490,7 @@ int main(int argc, char* argv[]) {
             else if (ext == 75 && (_farpeekb(_dos_ds, 0x417) & 0x03)) { if (queue_count > 0 && queue_current > 0) { queue_current--; load_new_file_from_browser(queue_paths[queue_current]); } c = 0; ext = 0; }
             else if (ext == 77 && (_farpeekb(_dos_ds, 0x417) & 0x03)) { if (queue_count > 0 && queue_current < queue_count - 1) { queue_current++; load_new_file_from_browser(queue_paths[queue_current]); } c = 0; ext = 0; }
             else if (ext == 34) { if (has_active_file) is_paused = !is_paused; c = 0; ext = 0; }
-            else if (ext == 36) { if (has_active_file) { if (global_is_486) fseek(active_audio_file, 44, SEEK_SET); else { fseek(active_audio_file, start_off, SEEK_SET); stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file); current_ram_ptr = stream_buffer; } ui_total_samples_played = 0; is_paused = 1; resample_pos = 0; pcm_leftover_bytes = 0; } c = 0; ext = 0; }
+            else if (ext == 36) { if (has_active_file) { seek_audio(0.0f); is_paused = 1; } c = 0; ext = 0; }
             else if (ext == 16) { if (queue_count > 0 && queue_current > 0) { queue_current--; load_new_file_from_browser(queue_paths[queue_current]); } c = 0; ext = 0; }
             else if (ext == 25) { if (queue_count > 0 && queue_current < queue_count - 1) { queue_current++; load_new_file_from_browser(queue_paths[queue_current]); } c = 0; ext = 0; }
             else if (ext == 46) { set_volume(master_volume - 5); c = 0; ext = 0; }
@@ -4183,7 +4509,7 @@ int main(int argc, char* argv[]) {
                 if (c == '-' || c == '_') { set_volume(master_volume - 5); } 
                 if (c == ' ') { if (has_active_file) { is_paused = !is_paused; } } 
                 if (c == 'l' || c == 'L') { if (has_active_file) { is_looping = !is_looping; } } 
-                if (c == 'x' || c == 'X') { if (has_active_file) { if (global_is_486) fseek(active_audio_file, 44, SEEK_SET); else { fseek(active_audio_file, start_off, SEEK_SET); stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file); current_ram_ptr = stream_buffer; } ui_total_samples_played = 0; is_paused = 1; resample_pos = 0; pcm_leftover_bytes = 0; } } 
+                if (c == 'x' || c == 'X') { if (has_active_file) { seek_audio(0.0f); is_paused = 1; } } 
                 
                 if (c == 'v' || c == 'V') { 
                     if (ui_view == 0) {
@@ -4197,57 +4523,12 @@ int main(int argc, char* argv[]) {
                 
                 if (c == 'f' || c == 'F') {
                     if (has_active_file && active_audio_file) {
-                        float pct = (float)(ui_current_sec + 5) / (float)ui_total_seconds;
-                        if (pct > 1.0f) pct = 1.0f; if (global_is_486) { 
-                            long target_byte = (long)(global_wav_bytes * pct); 
-                            int frame_size = target_channels * (active_bitdepth / 8); 
-                            target_byte -= (target_byte % frame_size); 
-                            fseek(active_audio_file, 44 + target_byte, SEEK_SET); 
-                        } else { 
-                            long track_len = file_is_native_wav ? wav_data_size : (file_size - start_off); 
-                            long target_byte = (long)(track_len * pct); 
-                            
-                            if (file_is_native_wav) {
-                                int bps = current_channels * (current_bitdepth / 8);
-                                target_byte -= (target_byte % bps); // Safe memory alignment!
-                            }
-                            
-                            fseek(active_audio_file, start_off + target_byte, SEEK_SET); 
-                            if (!file_is_native_wav) {
-                                stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file); 
-                                current_ram_ptr = stream_buffer; 
-                                mp3dec_init(&mp3d); 
-                            }
-                        }
-                        ui_total_samples_played = (unsigned long)((float)ui_total_seconds * target_sample_rate * pct);
-                        resample_pos = 0; pcm_leftover_bytes = 0; force_ui_redraw = 1; 
+                        seek_to_second(ui_current_sec + 5); 
                     }
                 } 
                 if (c == 'b' || c == 'B') { 
                     if (has_active_file && active_audio_file) { 
-                        float pct = (float)(ui_current_sec - 5) / (float)ui_total_seconds; 
-                        if (pct < 0.0f) pct = 0.0f; if (global_is_486) { 
-                            long target_byte = (long)(global_wav_bytes * pct); 
-                            int frame_size = target_channels * (active_bitdepth / 8); 
-                            target_byte -= (target_byte % frame_size); 
-                            fseek(active_audio_file, 44 + target_byte, SEEK_SET); 
-                        } 
-                        else { 
-                            long track_len = file_is_native_wav ? wav_data_size : (file_size - start_off); 
-                            long target_byte = (long)(track_len * pct); 
-                            
-                            if (file_is_native_wav) {
-                                int bps = current_channels * (current_bitdepth / 8);
-                                target_byte -= (target_byte % bps); // Safe memory alignment!
-                            }
-                            
-                            fseek(active_audio_file, start_off + target_byte, SEEK_SET); 
-                            stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file); 
-                            current_ram_ptr = stream_buffer; 
-                            if (!file_is_native_wav) mp3dec_init(&mp3d); 
-                        }
-                        ui_total_samples_played = (unsigned long)((float)ui_total_seconds * target_sample_rate * pct);
-                        resample_pos = 0; pcm_leftover_bytes = 0; force_ui_redraw = 1; 
+                        seek_to_second(ui_current_sec - 5); 
                     }
                 } 
                 if (c == 13 && ui_view == 3 && queue_selected >= 0 && queue_selected < queue_count) { load_new_file_from_browser(queue_paths[queue_selected]); }
@@ -4303,7 +4584,9 @@ int main(int argc, char* argv[]) {
                     init_ui(app_filename); 
                     if (has_mouse) show_mouse(); 
                 } 
-                else if (active_menu_hover == 3) { if (has_mouse) hide_mouse(); ui_view = 2; browser_needs_redraw = 1; force_ui_redraw = 1; if (has_mouse) show_mouse(); } else if (active_menu_hover == 4) { keep_playing = 0; } }
+                else if (active_menu_hover == 3) { if (has_mouse) hide_mouse(); ui_view = 2; browser_needs_redraw = 1; force_ui_redraw = 1; if (has_mouse) show_mouse(); } 
+                else if (active_menu_hover == 4) { toggle_companion(); }
+                else if (active_menu_hover == 5) { keep_playing = 0; } }
                 else if (active_menu == 2 && active_menu_hover != -1) { 
                     if (active_menu_hover == 0) { 
                         if (config_is_pc_speaker != 0) { 
@@ -4376,25 +4659,7 @@ int main(int argc, char* argv[]) {
                 else if (mouse_y == 19 && mouse_x >= 9 && mouse_x <= 70) { 
                     if (has_active_file && active_audio_file && ui_total_seconds > 0) { 
                         float pct = (float)(mouse_x - 9) / 61.0f; 
-                        if (pct < 0.0f) pct = 0.0f; if (pct > 1.0f) pct = 1.0f; 
-                        if (global_is_486) { 
-                            long target_byte = (long)(global_wav_bytes * pct); 
-                            int frame_size = target_channels * (active_bitdepth / 8); 
-                            target_byte -= (target_byte % frame_size); fseek(active_audio_file, 44 + target_byte, SEEK_SET); 
-                        } else { 
-                            long track_len = file_is_native_wav ? wav_data_size : (file_size - start_off); 
-                            long target_byte = (long)(track_len * pct); 
-                            if (file_is_native_wav) {
-                                int bps = current_channels * (current_bitdepth / 8);
-                                target_byte -= (target_byte % bps); 
-                            }
-                            fseek(active_audio_file, start_off + target_byte, SEEK_SET); 
-                            stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file); 
-                            current_ram_ptr = stream_buffer; 
-                            if (!file_is_native_wav) mp3dec_init(&mp3d); 
-                        } 
-                        ui_total_samples_played = (unsigned long)((float)ui_total_seconds * target_sample_rate * pct); 
-                        resample_pos = 0; pcm_leftover_bytes = 0; force_ui_redraw = 1; 
+                        seek_audio(pct); 
                     } 
                 }
                 
@@ -4416,35 +4681,12 @@ int main(int argc, char* argv[]) {
                         if (has_mouse) show_mouse(); 
                     } else if (mouse_x >= 20 && mouse_x <= 24) { //stop button
                         if (has_active_file && active_audio_file) { 
-                            if (global_is_486) fseek(active_audio_file, 44, SEEK_SET); 
-                            else { 
-                                fseek(active_audio_file, start_off, SEEK_SET); 
-                                stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file); 
-                                current_ram_ptr = stream_buffer; 
-                            } 
-                            ui_total_samples_played = 0; 
-                            is_paused = 1; 
-                            resample_pos = 0; 
-                            pcm_leftover_bytes = 0; 
+                            seek_audio(0.0f); is_paused = 1; 
                         } 
                     } 
                     else if (mouse_x >= 26 && mouse_x <= 32) { //seek back 5 seconds
                         if (has_active_file && active_audio_file) { 
-                            float pct = (float)(ui_current_sec - 5) / (float)ui_total_seconds; 
-                            if (pct < 0.0f) pct = 0.0f; 
-                            if (global_is_486) { 
-                                long target_byte = (long)(global_wav_bytes * pct); int frame_size = target_channels * (active_bitdepth / 8); target_byte -= (target_byte % frame_size); fseek(active_audio_file, 44 + target_byte, SEEK_SET); 
-                            } else { 
-                                long track_len = file_is_native_wav ? wav_data_size : (file_size - start_off); 
-                                long target_byte = (long)(track_len * pct); 
-                                if (file_is_native_wav) { int bps = current_channels * (current_bitdepth / 8); target_byte -= (target_byte % bps); }
-                                fseek(active_audio_file, start_off + target_byte, SEEK_SET); 
-                                stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file); 
-                                current_ram_ptr = stream_buffer; 
-                                if (!file_is_native_wav) mp3dec_init(&mp3d); 
-                            } 
-                            ui_total_samples_played = (unsigned long)((float)ui_total_seconds * target_sample_rate * pct); 
-                            resample_pos = 0; pcm_leftover_bytes = 0; force_ui_redraw = 1; 
+                            seek_to_second(ui_current_sec - 5); 
                         } 
                     } 
                     else if (mouse_x >= 34 && mouse_x <= 44) { //play/pause toggle
@@ -4454,21 +4696,7 @@ int main(int argc, char* argv[]) {
                     } 
                     else if (mouse_x >= 46 && mouse_x <= 52) { //seek forward 5 seconds
                         if (has_active_file && active_audio_file) { 
-                            float pct = (float)(ui_current_sec + 5) / (float)ui_total_seconds; 
-                            if (pct > 1.0f) pct = 1.0f; 
-                            if (global_is_486) { 
-                                long target_byte = (long)(global_wav_bytes * pct); int frame_size = target_channels * (active_bitdepth / 8); target_byte -= (target_byte % frame_size); fseek(active_audio_file, 44 + target_byte, SEEK_SET); 
-                            } else { 
-                                long track_len = file_is_native_wav ? wav_data_size : (file_size - start_off); 
-                                long target_byte = (long)(track_len * pct); 
-                                if (file_is_native_wav) { int bps = current_channels * (current_bitdepth / 8); target_byte -= (target_byte % bps); }
-                                fseek(active_audio_file, start_off + target_byte, SEEK_SET); 
-                                stream_bytes = safe_disk_read(stream_buffer, 1, STREAM_BUFFER_SIZE, active_audio_file); 
-                                current_ram_ptr = stream_buffer; 
-                                if (!file_is_native_wav) mp3dec_init(&mp3d); 
-                            } 
-                            ui_total_samples_played = (unsigned long)((float)ui_total_seconds * target_sample_rate * pct); 
-                            resample_pos = 0; pcm_leftover_bytes = 0; force_ui_redraw = 1; 
+                            seek_to_second(ui_current_sec + 5); 
                         } 
                     } 
                     else if (mouse_x >= 54 && mouse_x <= 58) { //loop toggle
@@ -4712,19 +4940,7 @@ int main(int argc, char* argv[]) {
                     if (has_active_file && ui_total_seconds > 0) { 
                         float pct = (float)(mouse_x - 9) / 61.0f; 
                         if (pct < 0.0f) pct = 0.0f; if (pct > 1.0f) pct = 1.0f; 
-                        if (global_is_486) { long target_byte = (long)(global_wav_bytes * pct); 
-                            int frame_size = target_channels * (active_bitdepth / 8); target_byte -= (target_byte % frame_size); 
-                            current_ram_ptr = pcm_ram_cache + target_byte; pcm_bytes_remaining = global_wav_bytes - target_byte; 
-                        } 
-                        else { 
-                            long track_len = file_size - start_off; 
-                            long target_byte = (long)(track_len * pct); 
-                            current_ram_ptr = mp3_ram_cache + start_off + target_byte; 
-                            bytes_remaining = track_len - target_byte; resample_pos = 0; 
-                            pcm_leftover_bytes = 0; mp3dec_init(&mp3d); 
-                        } 
-                        ui_total_samples_played = (unsigned long)((float)ui_total_seconds * target_sample_rate * pct); 
-                        force_ui_redraw = 1; 
+                        if (active_audio_file) seek_audio(pct);
                     } 
                 }
                 else if (mouse_y == 22) { //bottom button clicks
@@ -4736,49 +4952,10 @@ int main(int argc, char* argv[]) {
                         if (has_mouse) show_mouse(); 
                     } 
                     else if (mouse_x >= 20 && mouse_x <= 24) { //stop button
-                        if (has_active_file) { 
-                            if (global_is_486) { 
-                                current_ram_ptr = pcm_ram_cache; 
-                                pcm_bytes_remaining = global_wav_bytes; 
-                            } 
-                            else { 
-                                current_ram_ptr = mp3_ram_cache + start_off; 
-                                bytes_remaining = file_size - start_off; 
-                                resample_pos = 0; pcm_leftover_bytes = 0; 
-                            } 
-                            ui_total_samples_played = 0; is_paused = 1; 
-                        } 
+                        if (has_active_file && active_audio_file) { seek_audio(0.0f); is_paused = 1; } 
                     } 
                     else if (mouse_x >= 26 && mouse_x <= 32) { //seek back 5 seconds
-                        if (has_active_file) { 
-                            int samples_to_skip = target_sample_rate * 5; 
-                            if (global_is_486) { 
-                                int bytes_to_skip = samples_to_skip * target_channels * (active_bitdepth / 8); 
-                                if (current_ram_ptr - pcm_ram_cache >= bytes_to_skip) { 
-                                    pcm_bytes_remaining += bytes_to_skip; 
-                                    current_ram_ptr -= bytes_to_skip; 
-                                    ui_total_samples_played -= samples_to_skip; 
-                                } else { 
-                                    current_ram_ptr = pcm_ram_cache; 
-                                    pcm_bytes_remaining = global_wav_bytes; 
-                                    ui_total_samples_played = 0; 
-                                } 
-                            } 
-                            else { 
-                                int bytes_to_skip = 16000 * 5; 
-                                if (current_ram_ptr - (mp3_ram_cache + start_off) >= bytes_to_skip) { 
-                                    bytes_remaining += bytes_to_skip; current_ram_ptr -= bytes_to_skip; 
-                                    if (ui_total_samples_played > samples_to_skip) ui_total_samples_played -= samples_to_skip; 
-                                    else ui_total_samples_played = 0; pcm_leftover_bytes = 0; 
-                                } 
-                                else { 
-                                    current_ram_ptr = mp3_ram_cache + start_off; 
-                                    bytes_remaining = file_size - start_off; 
-                                    ui_total_samples_played = 0; 
-                                    pcm_leftover_bytes = 0; 
-                                } 
-                            } 
-                        } 
+                        if (has_active_file && active_audio_file) seek_to_second(ui_current_sec - 5); 
                     } 
                     else if (mouse_x >= 34 && mouse_x <= 44) { //play/pause toggle
                         if (has_active_file) { 
@@ -4786,24 +4963,7 @@ int main(int argc, char* argv[]) {
                         } 
                     } 
                     else if (mouse_x >= 46 && mouse_x <= 52) { //seek forward 5 seconds
-                        if (has_active_file) { 
-                            int samples_to_skip = target_sample_rate * 5; 
-                            if (global_is_486) { 
-                                int bytes_to_skip = samples_to_skip * target_channels * (active_bitdepth / 8); 
-                                if (pcm_bytes_remaining > bytes_to_skip) { pcm_bytes_remaining -= bytes_to_skip; 
-                                    current_ram_ptr += bytes_to_skip; ui_total_samples_played += samples_to_skip; 
-                                } 
-                            } 
-                            else { 
-                                int bytes_to_skip = 16000 * 5; 
-                                if (bytes_remaining > bytes_to_skip) { 
-                                    bytes_remaining -= bytes_to_skip; 
-                                    current_ram_ptr += bytes_to_skip; 
-                                    ui_total_samples_played += samples_to_skip; 
-                                    pcm_leftover_bytes = 0; 
-                                } 
-                            } 
-                        } 
+                        if (has_active_file && active_audio_file) seek_to_second(ui_current_sec + 5); 
                     } 
                     else if (mouse_x >= 54 && mouse_x <= 58) { 
                         if (has_active_file) { 
@@ -4922,14 +5082,157 @@ int main(int argc, char* argv[]) {
         prev_mouse_right = mouse_right;
     }
     
+    comp_stop();
     close_audio_engine(); //close the audio engine before we do the final screen cleanup and exit, to minimize the chances of a crash on exit due to the audio engine trying to access freed memory after we've cleaned up the screen and exited the main loop
     save_config(); //save config on exit just in case, to preserve any settings changes the user made during the session that they didnt manually save in the settings menu
     if (has_mouse) hide_mouse(); //hide the mouse before we do the final screen cleanup, to prevent any chance of the mouse cursor being left visible on the screen after the program exits
-    for(int r = 0; r < 25; r++) { //clearing screen using for loops instead of system("cls") to avoid the overhead and potential security issues of spawning a separate process just to clear the screen, and to ensure compatibility with all DOS environments including those where system() might not be available or might not work as expected
-        for(int c = 0; c < 80; c++) set_char(r, c, ' ', 0x07); //set every character on the screen to a space with default color to effectively clear the screen
-    }
+    clear_whole_screen();
     if (has_mouse) show_mouse(); hide_mouse(); //disable mouse pointer
-    gotoxy(1, 1); _setcursortype(_NORMALCURSOR);  //restore blinking keyboard cursor
+    if (!gfx_kind) { gotoxy(1, 1); _setcursortype(_NORMALCURSOR); }  //restore blinking keyboard cursor
     //printf("Playback finished.\n");
     return 0; //program exits without any error
+}
+
+#include "GFXTEXT.H"
+
+// --- Full screen in graphics modes ---
+// The player is always 80x25 cells. Instead of leaving black borders, every cell is made as big
+// as the picture allows (640x480: 8x19, 800x600: 10x24, 1024x768: 13x31...), so the mouse and
+// all the layout code keep working with plain 80x25 positions.
+#define STRETCH_MAX_W 2048
+static unsigned char st_pixels[STRETCH_MAX_W + 64];    // one line, a colour number per pixel
+static unsigned char st_out[STRETCH_MAX_W * 4 + 64];   // the same line in the card's format
+static unsigned char st_bit[STRETCH_MAX_W + 64];       // which font bit each pixel shows
+
+int st_x(int col) { return col * gfx_w / 80; }
+int st_y(int row) { return row * gfx_h / 25; }
+
+void stretch_setup() {
+    stretch_on = (gfx_kind && gfx_kind != GFX_CGA4 && gfx_w >= 640 && gfx_w <= STRETCH_MAX_W && gfx_h >= 200);
+    if (!stretch_on) return;
+    SCREEN_COLS = 80; SCREEN_ROWS = 25;
+    for (int c = 0; c < 80; c++) {
+        int left = st_x(c), w = st_x(c + 1) - left;
+        for (int x = 0; x < w; x++) st_bit[left + x] = 0x80 >> (x * 8 / w);
+    }
+}
+
+// Converts pixels x0..x1-1 and writes them on line y. 'again': same picture as the line before.
+void st_put_line(int y, int x0, int x1, int again) {
+    unsigned long off = gfx_line_start(y);
+    int n = x1 - x0;
+    unsigned char* px = st_pixels + x0;
+
+    if (gfx_kind == GFX_PLANAR) {
+        int bytes = n / 8;
+        if (!again) for (int i = 0; i < bytes; i++) {
+            unsigned int a, b;
+            memcpy(&a, px + i * 8, 4); memcpy(&b, px + i * 8 + 4, 4);
+            for (int p = 0; p < 4; p++) { // collects bit p of 8 pixels
+                unsigned int hi = (((a >> p) & 0x01010101) * 0x08040201) >> 24;
+                unsigned int lo = (((b >> p) & 0x01010101) * 0x08040201) >> 24;
+                st_out[p * 256 + i] = ((hi & 15) << 4) | (lo & 15);
+            }
+        }
+        int left = 15;
+        for (int p = 0; p < 4; p++) {
+            if (!(left & (1 << p))) continue;
+            int planes = 1 << p; // planes with the same contents go in one write
+            for (int q = p + 1; q < 4; q++)
+                if ((left & (1 << q)) && memcmp(st_out + p * 256, st_out + q * 256, bytes) == 0) planes |= 1 << q;
+            left &= ~planes;
+            gfx_out16(0x3C4, (planes << 8) | 2);
+            gfx_put(off + x0 / 8, st_out + p * 256, bytes);
+        }
+        return;
+    }
+    if (gfx_kind == GFX_BITS) {
+        if (!again) for (int i = 0; i < n / 8; i++) {
+            int v = 0;
+            for (int b = 0; b < 8; b++) v = (v << 1) | (px[i * 8 + b] ? 1 : 0);
+            st_out[i] = v;
+        }
+        gfx_put(off + x0 / 8, st_out, n / 8);
+        return;
+    }
+    if (gfx_bypp == 1) { gfx_put(off + x0, px, n); return; }
+    if (!again) {
+        unsigned char* p = st_out;
+        for (int i = 0; i < n; i++) {
+            unsigned long v = gfx_pal[px[i]];
+            *p++ = (unsigned char)v; *p++ = (unsigned char)(v >> 8);
+            if (gfx_bypp > 2) *p++ = (unsigned char)(v >> 16);
+            if (gfx_bypp > 3) *p++ = 0;
+        }
+    }
+    gfx_put(off + (unsigned long)x0 * gfx_bypp, st_out, n * gfx_bypp);
+}
+
+// Draws cells first..last of a row; gfx_row holds the whole row
+void st_draw_run(int row, int first, int last, int base_bg) {
+    int x0 = st_x(first), x1 = st_x(last + 1);
+    if (gfx_kind == GFX_PLANAR || gfx_kind == GFX_BITS) { // whole bytes only: take neighbours along
+        x0 &= ~7; x1 = (x1 + 7) & ~7; if (x1 > gfx_w) x1 = gfx_w;
+        while (first > 0 && st_x(first) > x0) first--;
+        while (last < 79 && st_x(last + 1) < x1) last++;
+    }
+    int shades = 0;
+    for (int c = first; c <= last; c++) {
+        unsigned char ch = gfx_row[c * 2];
+        gfx_glyph[c] = gfx_font + ch * font_height;
+        gfx_cell_colors(c, gfx_row[c * 2 + 1], base_bg);
+        if (ch >= 0xB0 && ch <= 0xB2) shades = 1;
+    }
+
+    int top = st_y(row), h = st_y(row + 1) - top;
+    int pad = (h * 4 < font_height * 5) ? (h - font_height) / 2 : -1; // nearly the font's size: keep letters exact
+    int old_line = -2, old_letter = -2;
+    for (int y = 0; y < h; y++) {
+        int line = y * font_height / h; // frames and blocks always fill the cell, so they join up
+        int letter = line;
+        if (pad >= 0) { letter = y - pad; if (letter < 0 || letter >= font_height) letter = -1; }
+        int again = (!shades && line == old_line && letter == old_letter);
+        old_line = line; old_letter = letter;
+
+        if (!again) for (int c = first; c <= last; c++) {
+            unsigned char ch = gfx_row[c * 2], fg = gfx_fg[c], bg = gfx_bg[c], bits;
+            int x = st_x(c), end = st_x(c + 1);
+            if (ch >= 0xB0 && ch <= 0xB2) { // dot patterns are repeated, not stretched
+                bits = gfx_glyph[c][(top + y) % font_height];
+                for (; x < end; x++) st_pixels[x] = (bits & (0x80 >> (x & 7))) ? fg : bg;
+                continue;
+            }
+            if (ch > 0xB2 && ch <= 0xDF) bits = gfx_glyph[c][line];
+            else bits = (letter < 0) ? 0 : gfx_glyph[c][letter];
+            if (bits == 0) memset(st_pixels + x, bg, end - x);
+            else if (bits == 0xFF) memset(st_pixels + x, fg, end - x);
+            else for (; x < end; x++) st_pixels[x] = (bits & st_bit[x]) ? fg : bg;
+        }
+        st_put_line(top + y, x0, x1, again);
+    }
+}
+
+// Same job as gfx_flush(): draws every cell that changed since the last call
+void stretch_flush() {
+    int started = 0, base_bg = get_bg_color() >> 4;
+    for (int row = 0; row < 25; row++) {
+        unsigned char* shown = gfx_shown + row * 160;
+        gfx_get_row(row);
+        if (memcmp(gfx_row, shown, 160) == 0) continue;
+        if (!started) {
+            started = 1;
+            gfx_bank = (video_mode >= 0x100) ? -1 : 0;
+            if (gfx_kind == GFX_PLANAR) { // plain writes, one or more planes at a time
+                gfx_out16(0x3CE, 0x0001); gfx_out16(0x3CE, 0x0003);
+                gfx_out16(0x3CE, 0x0005); gfx_out16(0x3CE, 0xFF08);
+            }
+        }
+        for (int c = 0; c < 80; c++) {
+            int first = c;
+            while (c < 80 && (gfx_row[c * 2] != shown[c * 2] || gfx_row[c * 2 + 1] != shown[c * 2 + 1])) c++;
+            if (c > first) st_draw_run(row, first, c - 1, base_bg);
+        }
+        memcpy(shown, gfx_row, 160);
+    }
+    if (started && gfx_kind == GFX_PLANAR) gfx_out16(0x3C4, 0x0F02);
 }

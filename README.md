@@ -17,6 +17,47 @@ Menus preview
 
 ![Menus](screenshots/file_menu.png)  .  ![Menus](screenshots/audio_menu.png)  .  ![Menus](screenshots/visual_menu.png)
 
+# What's new since v2.0
+
+These changes are in the source code here. The v2.0 release download does not have them yet. They were tested in DOSBox-X only, not on real hardware yet.
+
+ - **Graphics modes:** the player also runs in VGA and VESA graphics modes, with the mouse (`/G` or `/G:103`).
+ - **Smoother visualizers:** the bars follow the sound at the play position instead of jumping a few times a second.
+ - **ESP-Companion processing (experimental):** an ESP32 on the parallel port can decode the MP3 for a slow PC. See below.
+ - **Several songs at once:** `MUSIC *.MP3 MIX.M3U` plays them one after another.
+ - Fixed: 16-bit mono files were silent on the Sound Blaster 16.
+ - Fixed: 8, 11 and 12 kHz MP3s showed the wrong length and speed.
+ - Fixed: WAV files skipped ahead after a seek or Stop.
+
+File menu in graphics mode 103h (800x600, 256 colours), running under DOSBox-X
+
+![File menu in a graphics mode](screenshots/graphics_mode_file_menu.png)
+
+# Command Line
+
+| Command | What it does |
+| :--- | :--- |
+| `MUSIC SONG.MP3` | Play one song |
+| `MUSIC *.MP3 MIX.M3U` | Play several, one after another |
+| `/G` | Run in the best standard graphics mode |
+| `/G:103` | Run in that graphics mode (hex number) |
+| `/486` | Convert MP3 to WAV first, for slow PCs |
+| `/ESP` | Let the ESP32 companion decode the MP3 |
+| `/SPEAKER` | Play through the PC speaker |
+| `/RATE n` | Output sample rate, for example `/RATE 22050` |
+| `/?` | Show this help |
+
+# ESP-Companion processing (experimental)
+
+A 486 is too slow to decode most MP3s in real time. With this option in the File menu, the PC sends the MP3 over the parallel port to an ESP32-S3. The ESP32 decodes it and sends the sound back, and the PC plays it through its own Sound Blaster.
+
+ - It needs the ESP32 Companion firmware and its DOS drivers (ESPTSR and ESPLPT). These are a separate project and are not published yet.
+ - Without them, the player decodes the MP3 by itself as before.
+ - It works with a Sound Blaster only, not with the PC speaker.
+ - So far it was tested with a simulated ESP32, not with the real one.
+
+![ESP-Companion processing](screenshots/esp_companion.png)
+
 # Keyboard Shortcuts
 
 | Action | Shortcut Key(s) |
@@ -131,6 +172,16 @@ Compatibility Ansi-only Mode
    When running the player under modern DOS emulators (like SBEMU) in strict Sound Blaster Pro 2.0 mode, audio may play at a slightly higher pitch (approx. 3-5% faster). This is caused by a mathematical conflict between how the original SB Pro hardware derived sample rates from its internal 1MHz crystal, and how modern emulators attempt to forcefully correct legacy Time Constants. 
    > **Workaround:** This issue does not affect real bare-metal DOS hardware, nor does it affect users running in Sound Blaster 16 mode.
 
+## Building
+
+Compile with [DJGPP](https://www.delorie.com/djgpp/). Keep `music.cpp`, `minimp3.h`, `GFXTEXT.H` and `ESPCOMP.H` in the same folder:
+
+```
+gcc -O2 -march=i486 -std=gnu++98 -fno-toplevel-reorder -fno-strict-aliasing music.cpp -o music.exe
+```
+
+`-fno-toplevel-reorder` is needed: the sound interrupt code is locked in memory by its position in the program.
+
 ## System Requirements
 Recommended (Real-Time MP3 Streaming & Visualizers)
 For flawless 44.1kHz stereo MP3 decoding while running the FFT visualizer and VRAM UI simultaneously:
@@ -164,6 +215,10 @@ native .wav files, or using the internal Transcoder Cache to pre-convert MP3s be
  - Input: Standard Keyboard [Mouse is required for changing settings, otherwise, use config.txt to edit settings]
 
 # Tested on
+[current source]
+
+DOSBox-X only
+
 [version 2.0]
 
 DOS 6.22 on Real Hardware with SB16 (Intel i486, 16MB Ram, 2GB CF Card Storage)
